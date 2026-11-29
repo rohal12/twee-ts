@@ -133,6 +133,7 @@ const MAX_STRING_DEPTH = 10;
  */
 interface ReadContext {
   readonly depth: number;
+  readonly passageNames: ReadonlySet<string>;
   readonly budget: { left: number };
   readonly markupBudget: { left: number };
   readonly tagBudget: { left: number };
@@ -142,9 +143,9 @@ interface ReadContext {
  * A context for reading `text`: the closer search, the markup reading and the HTML tag reading may
  * each read four times it, plus an allowance.
  */
-function readContext(text: string): ReadContext {
+function readContext(text: string, passageNames: ReadonlySet<string> = new Set()): ReadContext {
   const allowance = (): { left: number } => ({ left: 4 * text.length + 100_000 });
-  return { depth: 0, budget: allowance(), markupBudget: allowance(), tagBudget: allowance() };
+  return { depth: 0, passageNames, budget: allowance(), markupBudget: allowance(), tagBudget: allowance() };
 }
 
 function deeper(context: ReadContext): ReadContext {
@@ -596,7 +597,8 @@ function ownPassageLink(tag: MacroTag, lexed: readonly LexedArg[]): PassageLink 
  * The passage a link's destination names. SugarCube evaluates a destination that no passage is
  * named by, and a quoted string gives its value (`[[Go|"Room"]]`), unless that is blank.
  */
-function linkDestination(link: string): string {
+function linkDestination(link: string, passageNames: ReadonlySet<string>): string {
+  if (passageNames.has(link)) return link;
   const value = evalStringLiteral(link);
   return value === undefined || value.trim() === '' ? link : value;
 }
@@ -610,6 +612,7 @@ function linkDestination(link: string): string {
 function linkMarkupAt(
   text: string,
   start: number,
+  passageNames: ReadonlySet<string>,
   budget?: { left: number },
 ): { link: PassageLink | undefined; label: string | undefined; end: number } | undefined {
   const markup = readSquareBracketedMarkup(text, start, budget);
@@ -618,15 +621,15 @@ function linkMarkupAt(
   }
   const passage = text.slice(start, markup.end).includes(SUBSTITUTION) ? undefined : markup.link;
   return {
-    link: passage === undefined ? undefined : { via: 'markup', passage: linkDestination(passage) },
+    link: passage === undefined ? undefined : { via: 'markup', passage: linkDestination(passage, passageNames) },
     label: markup.label,
     end: markup.end,
   };
 }
 
 /** The passage that a link markup argument names, if SugarCube reads the whole argument as markup. */
-function markupArgumentLinks(raw: string): PassageLink[] {
-  const markup = linkMarkupAt(raw, 0);
+function markupArgumentLinks(raw: string, passageNames: ReadonlySet<string>): PassageLink[] {
+  const markup = linkMarkupAt(raw, 0, passageNames);
   return markup?.link === undefined || markup.end !== raw.length ? [] : [markup.link];
 }
 
@@ -654,7 +657,7 @@ function tagPassageLinks(tag: MacroTag, context: ReadContext): PassageLink[] {
       case 'expression':
         return javaScriptPassageLinks(arg.code, context, 'strict');
       case 'markup':
-        return markupArgumentLinks(arg.text);
+        return markupArgumentLinks(arg.text, context.passageNames);
       case 'word':
         return [];
       default: {
@@ -884,6 +887,7 @@ function htmlStartTagAt(text: string, start: number, spend: (characters: number)
  */
 function htmlTagReader(
   text: string,
+  passageNames: ReadonlySet<string>,
   budget: { left: number },
 ): (start: number) => {
   readonly link: PassageLink | undefined;
@@ -931,7 +935,9 @@ function htmlTagReader(
     const { name } = tag;
     const markup = text.slice(start, tag.end);
     const passage =
-      MEDIA_TAGS.has(name) || (tag.container && !hasEndTag(name, start)) ? undefined : dataPassage(markup);
+      MEDIA_TAGS.has(name) || (tag.container && !hasEndTag(name, start))
+        ? undefined
+        : dataPassage(markup, passageNames);
     return { link: passage === undefined ? undefined : { via: 'data-passage', passage }, end: tag.end, tag };
   };
 }
@@ -943,7 +949,7 @@ function htmlTagReader(
  * attribute directive (`@name` or `sc-eval:name`) sets `data-passage` from an expression. A
  * directive that sets `href` or `data-setter` is an error, so it names none either.
  */
-function dataPassage(markup: string): string | undefined {
+function dataPassage(markup: string, passageNames: ReadonlySet<string>): string | undefined {
   // An attribute name is never written with character references, so one without this text has none.
   if (!/data-passage/i.test(markup)) return undefined;
   const attributes = wikifiedElementAttributes(markup);
@@ -953,7 +959,7 @@ function dataPassage(markup: string): string | undefined {
     name.startsWith('@') ? name.slice(1) : name.startsWith('sc-eval:') ? name.slice(8) : undefined,
   );
   if (directed.some((name) => name === 'data-passage' || name === 'href' || name === 'data-setter')) return undefined;
-  const passage = linkDestination(value);
+  const passage = linkDestination(value, passageNames);
   return passage === '' ? undefined : passage;
 }
 
@@ -1348,7 +1354,7 @@ function append(links: PassageLink[], more: readonly PassageLink[]): void {
  * Where this differs from SugarCube:
  * - a link whose passage SugarCube evaluates, because no passage has its name, is taken by its
  *   name, `[[Go|$next]]` naming the passage `$next`, unless it is a quoted string, which is taken
- *   by its value even when a passage has the name with the quotes;
+ *   by its value only when no passage has the literal name (including quotes);
  * - a link SugarCube takes for a URL, because no passage has its name and it looks like one or
  *   holds a `/`, `.`, `?` or `#`, is still read as naming a passage;
  * - a comment or a `<<script>>` body is skipped whole, even where `parseBody` ends a container
@@ -1377,8 +1383,8 @@ function append(links: PassageLink[], more: readonly PassageLink[]): void {
  *   `Config.passages.nobr`, are not joined before they are read (see `storyInspect` for passages
  *   tagged `nobr`).
  */
-export function findPassageLinks(text: string): PassageLink[] {
-  return markupPassageLinks(text, readContext(text));
+export function findPassageLinks(text: string, passageNames?: ReadonlySet<string>): PassageLink[] {
+  return markupPassageLinks(text, readContext(text, passageNames));
 }
 
 /**
@@ -1452,7 +1458,7 @@ function walkMarkup(
   const matchTagAt = tagMatcher(text);
   const readComment = commentReader(text);
   const readScriptElement = scriptElementReader(text);
-  const readHtmlTag = htmlTagReader(text, context.tagBudget);
+  const readHtmlTag = htmlTagReader(text, context.passageNames, context.tagBudget);
   let findScriptCloser: ((opener: MacroTag) => MacroTag | undefined) | undefined;
 
   /** Reads the region `opener` opens, telling `visit` about it; returns where the walk goes on. */
@@ -1461,7 +1467,7 @@ function walkMarkup(
     const kind = regionKind(opener[0]);
     switch (kind) {
       case 'markup': {
-        const markup = linkMarkupAt(text, start, context.markupBudget);
+        const markup = linkMarkupAt(text, start, context.passageNames, context.markupBudget);
         if (markup === undefined) {
           // SugarCube prints the opener it matched and reads on after it.
           return start + opener[0].length;
@@ -1611,8 +1617,8 @@ function markupPassageLinks(text: string, context: ReadContext): PassageLink[] {
  * Code outside the strings isn't markup, so a call put together while the story plays, such as
  * `'<<goto "' + target + '">>'`, names no passage here, nor does an array of arrays (`[[0, 1]]`).
  */
-export function findJavaScriptPassageLinks(source: string): PassageLink[] {
-  return javaScriptPassageLinks(source, readContext(source), 'strict');
+export function findJavaScriptPassageLinks(source: string, passageNames?: ReadonlySet<string>): PassageLink[] {
+  return javaScriptPassageLinks(source, readContext(source, passageNames), 'strict');
 }
 
 /**

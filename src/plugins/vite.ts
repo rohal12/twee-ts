@@ -237,6 +237,7 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
   checkViteVersion(viteVersion);
   const resolved = resolvePluginOptions('vite', options);
   const { outputFilename, entry: entryPath } = resolved;
+  const entryUrlNames = new Set<string>();
   instances += 1;
   // The name of this instance's entry input, when it bundles the entry inside the user's build.
   const entryInput = `${ENTRY_INPUT_NAME}-${instances}`;
@@ -452,7 +453,7 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
     options: {
       order: 'post',
       handler(options) {
-        if (bundlesEntryInside(configOf(this))) return entryUrlOptions(options, outputFilename);
+        if (bundlesEntryInside(configOf(this))) return entryUrlOptions(options, outputFilename, entryUrlNames);
         return undefined;
       },
     },
@@ -465,7 +466,12 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
       handler(config, env) {
         const client = config.environments?.[CLIENT] ?? {};
         if (env.command !== 'build' || entryPath === undefined || namesInput(config) || namesInput(client)) return;
-        const renderBuiltUrl = entryRenderBuiltUrl(config.base, outputFilename, config.experimental?.renderBuiltUrl);
+        const renderBuiltUrl = entryRenderBuiltUrl(
+          config.base,
+          outputFilename,
+          config.experimental?.renderBuiltUrl,
+          entryUrlNames,
+        );
         if (renderBuiltUrl !== undefined) config.experimental = { ...config.experimental, renderBuiltUrl };
         // `vite build --watch`: the entry's workers register what they read too.
         if (config.build?.watch) config.worker = withWorkerPlugin(config.worker, workerWatcher);

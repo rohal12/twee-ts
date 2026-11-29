@@ -8,7 +8,7 @@ import { existsSync, statSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { build, createIdResolver, loadConfigFromFile, mergeConfig } from 'vite';
+import { build, createIdResolver, loadConfigFromFile, mergeConfig, transformWithOxc } from 'vite';
 import type {
   BuildEnvironmentOptions,
   ConfigEnv,
@@ -29,6 +29,7 @@ import { isRecord } from '../util.js';
 import { documentBaseHref } from '../html-structure.js';
 import { createCssTokenizer, decodeCssEscapes } from '../css-syntax.js';
 import { cssContexts, javaScriptContexts } from '../code-context.js';
+import { javaScriptNodes, parseScript, SCRIPT_OPTIONS } from '../js-syntax.js';
 
 /** The plugin's name, which is also how the entry build tells it from the user's other plugins. */
 export const PLUGIN_NAME = 'twee-ts';
@@ -135,23 +136,95 @@ const ONE_FILE = { cssCodeSplit: false, assetsInlineLimit: (): boolean => true }
  * so the base is document.URL (unaffected by a base element), taken up one level for each folder of a nested
  * `outputFilename`.
  */
-function entryDefine(outputFilename: string): { readonly 'import.meta.url': string } {
+function entryPageUrl(outputFilename: string, globals?: string): string {
   const depth = folderDepth(outputFilename);
-  const base = depth === 0 ? 'document.URL' : `new URL(${JSON.stringify('../'.repeat(depth))}, document.URL).href`;
-  return { 'import.meta.url': base };
+  const document = globals === undefined ? 'document' : `${globals}.document`;
+  const ctor = globals === undefined ? 'URL' : `${globals}.URL`;
+  return depth === 0 ? `${document}.URL` : `new ${ctor}(${JSON.stringify('../'.repeat(depth))}, ${document}.URL).href`;
+}
+
+/** Collect identifiers from transformed modules; the bundler validates their script or module source goal. */
+function entryUrlNames(code: string): { readonly names: ReadonlySet<string>; readonly hasMeta: boolean } {
+  const parsed = parseScript(code, {
+    ...SCRIPT_OPTIONS,
+    allowImportExportEverywhere: true,
+    allowAwaitOutsideFunction: true,
+    allowReturnOutsideFunction: true,
+  });
+  if (!parsed.ok) throw new Error(`twee-ts: cannot read entry URL references: ${parsed.error.message}`);
+  const names = new Set<string>();
+  let hasMeta = false;
+  for (const node of javaScriptNodes(parsed.value)) {
+    if (node.type === 'Identifier') names.add(node.name);
+    if (node.type === 'MetaProperty' && node.meta.name === 'import') hasMeta = true;
+  }
+  return { names, hasMeta };
+}
+
+function unusedEntryName(names: ReadonlySet<string>, stem = '__tweeTsEntryUrl'): string {
+  let name = stem;
+  while (names.has(name)) name += '_';
+  return name;
 }
 
 /**
- * Apply the page URL only to this bundle, after Vite's define hook. A config-level define is inherited by
+ * Apply the page URL only to this bundle, after Vite's define hook. A config-level replacement is inherited by
  * worker builds, where import.meta.url must keep naming the worker instead of referring to document (#590).
+ * Inject an import rather than a free expression. Choose a name absent from every scope of each module before
+ * injecting it: Oxc's fixed alias for a direct import.meta.url injection can itself be captured (#592).
+ * The shared runtimeNames also reserves a browser-global parameter for asset expressions Vite inserts after
+ * binding modules. Keep names across watch rebuilds, including modules whose transforms remain cached.
  */
-export function entryUrlOptions(options: BundlerOptions, outputFilename: string): BundlerOptions {
+export function entryUrlOptions(
+  options: BundlerOptions,
+  outputFilename: string,
+  runtimeNames: Set<string>,
+): BundlerOptions {
+  const id = '\0twee-ts:entry-page-url';
   return {
     ...options,
-    transform: {
-      ...options.transform,
-      define: { ...options.transform?.define, ...entryDefine(outputFilename) },
-    },
+    plugins: [
+      options.plugins,
+      {
+        name: `${PLUGIN_NAME}:entry-page-url`,
+        resolveId(source) {
+          return source === id ? id : undefined;
+        },
+        load(source) {
+          return source === id ? `export const url = ${entryPageUrl(outputFilename)};` : undefined;
+        },
+        transform: {
+          order: 'post',
+          async handler(code, filename) {
+            const { names, hasMeta } = entryUrlNames(code);
+            for (const name of names) runtimeNames.add(name);
+            if (!hasMeta) return undefined;
+            const name = unusedEntryName(names);
+            return transformWithOxc(code, filename, {
+              define: { 'import.meta.url': name },
+              inject: { [name]: [id, 'url'] },
+              sourcemap: true,
+            });
+          },
+        },
+        renderChunk: {
+          order: 'post',
+          async handler(code, chunk) {
+            const name = unusedEntryName(runtimeNames, '__tweeTsEntryGlobals');
+            if (!code.includes(name)) return undefined;
+            const transformed = await transformWithOxc(code, chunk.fileName, {
+              sourcemap: true,
+            });
+            // Capture outside every authored scope. The extra generated line has no source location; shift the
+            // transform's mappings by that line so entry source maps still compose with the bundler's map.
+            return {
+              code: `(function(${name}) {\n${transformed.code}\n})(globalThis);`,
+              map: transformed.map == null ? null : { ...transformed.map, mappings: `;${transformed.map.mappings}` },
+            };
+          },
+        },
+      },
+    ],
   };
 }
 
@@ -220,7 +293,7 @@ function folderDepth(outputFilename: string): number {
  * besides the story (an asset marked `?no-inline`, a worker) relative to the script or stylesheet that names it.
  * The story page holds both inline, so such a URL resolves against the page, which a nested `outputFilename` puts
  * below the output folder the files are written to. For the entry's script, the URL is then resolved at run time
- * against the output folder, as `import.meta.url` is (see `entryDefine`); in its stylesheet, it is a path up from
+ * against the output folder, as `import.meta.url` is (see `entryPageUrl`); in its stylesheet, it is a path up from
  * the page. Root-relative Vite bases anchor script assets to the page's origin too, since an HTML base can
  * otherwise change the origin of an imported asset string. Every stylesheet of such a build is the entry's:
  * the build bundles nothing else.
@@ -229,19 +302,24 @@ export function entryRenderBuiltUrl(
   base: string | undefined,
   outputFilename: string,
   user: RenderBuiltAssetUrl | undefined,
+  runtimeNames: ReadonlySet<string>,
 ): RenderBuiltAssetUrl | undefined {
   const depth = folderDepth(outputFilename);
   const relative = base === '' || base === './';
   if (!relative && (base === undefined || !base.startsWith('/') || base.startsWith('//'))) return user;
-  const outputFolder = relative ? entryDefine(outputFilename)['import.meta.url'] : 'document.URL';
   return (filename, type) => {
     const own = user?.(filename, type);
     if (own !== undefined) return own;
     if (type.hostType === 'js' && type.hostId === ENTRY_SCRIPT_NAME) {
+      // resolveFileUrl runs after module transforms. None of the authored scopes can bind this name.
+      const globals = unusedEntryName(runtimeNames, '__tweeTsEntryGlobals');
+      const outputFolder = relative ? entryPageUrl(outputFilename, globals) : `${globals}.document.URL`;
       // Vite passes a raw path with an already encoded query/fragment. A runtime replacement bypasses
       // Vite's encoding: escape literal percent signs in the path only, as its own URL runtimes do.
       const path = filename.replace(/^[^?#]*/, (pathname) => pathname.replaceAll('%', '%25'));
-      return { runtime: `new URL(${JSON.stringify(relative ? path : `${base}${path}`)}, ${outputFolder}).href` };
+      return {
+        runtime: `new ${globals}.URL(${JSON.stringify(relative ? path : `${base}${path}`)}, ${outputFolder}).href`,
+      };
     }
     // String replacements go through Vite's path encoding after this callback returns.
     return type.hostType === 'css' && relative ? `${'../'.repeat(depth)}${filename}` : undefined;
@@ -634,20 +712,26 @@ function entryBuildSettings(
  * or write anything else.
  */
 function entryBuildEnforcer(entryPath: string, command: ViteCommand, outputFilename: string): Plugin {
+  const runtimeNames = new Set<string>();
   return {
     name: `${PLUGIN_NAME}:entry-build`,
     enforce: 'post',
     options: {
       order: 'post',
       handler(options) {
-        return entryUrlOptions(options, outputFilename);
+        return entryUrlOptions(options, outputFilename, runtimeNames);
       },
     },
     config: {
       order: 'post',
       handler(config) {
         config.build = entryBuildSettings(config.build, entryPath, command);
-        const renderBuiltUrl = entryRenderBuiltUrl(config.base, outputFilename, config.experimental?.renderBuiltUrl);
+        const renderBuiltUrl = entryRenderBuiltUrl(
+          config.base,
+          outputFilename,
+          config.experimental?.renderBuiltUrl,
+          runtimeNames,
+        );
         if (renderBuiltUrl !== undefined) config.experimental = { ...config.experimental, renderBuiltUrl };
       },
     },

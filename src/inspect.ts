@@ -93,8 +93,8 @@ export interface BrokenLink {
  * JavaScript, so its links and calls are read only inside its strings. See `sugarcube-macros.ts`
  * for the details and the known differences from SugarCube.
  */
-function extractLinksFromText(text: string, isScript: boolean): string[] {
-  const found = isScript ? findJavaScriptPassageLinks(text) : findPassageLinks(text);
+function extractLinksFromText(text: string, isScript: boolean, passageNames: ReadonlySet<string>): string[] {
+  const found = isScript ? findJavaScriptPassageLinks(text, passageNames) : findPassageLinks(text, passageNames);
   // Link markup, then gotos, then links: the order this list has always had; then buttons and elements.
   const ordered = (['markup', 'goto', 'link', 'button', 'data-passage'] as const).flatMap((via) =>
     found.filter((link) => link.via === via).map((link) => link.passage),
@@ -107,10 +107,10 @@ function extractLinksFromText(text: string, isScript: boolean): string[] {
  * strings. A stylesheet is CSS, which the story puts in a style element and never wikifies, so it
  * links nowhere; a passage tagged both is a script, as Twine 2 output takes it.
  */
-function passageLinks(p: ReadonlyPassage): string[] {
-  if (hasTag(p, 'script')) return extractLinksFromText(textAsRead(p), true);
+function passageLinks(p: ReadonlyPassage, passageNames: ReadonlySet<string>): string[] {
+  if (hasTag(p, 'script')) return extractLinksFromText(textAsRead(p), true, passageNames);
   if (hasTag(p, 'stylesheet')) return [];
-  return extractLinksFromText(textAsRead(p), false);
+  return extractLinksFromText(textAsRead(p), false, passageNames);
 }
 
 /**
@@ -213,6 +213,7 @@ function reachable(roots: readonly string[], links: ReadonlyMap<string, readonly
  */
 export function storyInspect(story: ReadonlyStory, options: InspectOptions = {}): StoryMap {
   const destinations = destinationOmissions(story, options);
+  const passageNames = new Set(destinations.keys());
 
   const passages: string[] = [];
   const storyPassages: string[] = [];
@@ -246,7 +247,7 @@ export function storyInspect(story: ReadonlyStory, options: InspectOptions = {})
     }
 
     // Links
-    links.set(p.name, readsLinks(story, p, options) ? passageLinks(p) : []);
+    links.set(p.name, readsLinks(story, p, options) ? passageLinks(p, passageNames) : []);
   }
 
   // Broken links: link targets that don't exist as passages, or that the target output leaves out
