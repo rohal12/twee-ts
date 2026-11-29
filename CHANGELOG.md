@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the page URL replacement out of Vite ES worker bundles, preserving the worker's own `import.meta.url` and resource URLs in development and production (#590).
 - Recover initially missing and deleted linked source/module targets in Rollup and Vite build watch, including missing intermediate links and parent folders (#588).
 - Reuse tracked watches for external source and module paths, preventing idle macOS rebuild loops and duplicate missing-link recovery watches while preserving symbolic-link parent steps (#586).
 - Retain authored Vite entry import paths when filesystem probing fails, allowing repaired looping or inaccessible imports to rebuild, including initially failed workers (#583).
