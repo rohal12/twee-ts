@@ -142,6 +142,20 @@ function entryDefine(outputFilename: string): { readonly 'import.meta.url': stri
 }
 
 /**
+ * Apply the page URL only to this bundle, after Vite's define hook. A config-level define is inherited by
+ * worker builds, where import.meta.url must keep naming the worker instead of referring to document (#590).
+ */
+export function entryUrlOptions(options: BundlerOptions, outputFilename: string): BundlerOptions {
+  return {
+    ...options,
+    transform: {
+      ...options.transform,
+      define: { ...options.transform?.define, ...entryDefine(outputFilename) },
+    },
+  };
+}
+
+/**
  * Relative inline stylesheet URLs depend on the document base; root-relative URLs also depend on its origin.
  * The deployment location is unknown at build time, so refuse combinations that can send assets elsewhere.
  * Inspect the emitted URLs, since renderBuiltUrl can return relative paths with any Vite base.
@@ -236,18 +250,15 @@ export function entryRenderBuiltUrl(
 
 /**
  * Build settings that bundle the entry inside the user's build, as its only
- * input, under `inputName`, which tells the plugin instance it is its own, and
- * what the bundled script needs to run in the story (`define`).
+ * input, under `inputName`, which tells the plugin instance it is its own.
  */
 export function entryInputSettings(
   inputName: string,
   entryPath: string,
   userOutput: OutputOption,
-  outputFilename: string,
-): { readonly build: BuildEnvironmentOptions; readonly define: Record<string, string> } {
+): { readonly build: BuildEnvironmentOptions } {
   return {
     build: { ...ONE_FILE, rolldownOptions: { input: { [inputName]: entryPath }, output: entryOutput(userOutput) } },
-    define: entryDefine(outputFilename),
   };
 }
 
@@ -626,11 +637,16 @@ function entryBuildEnforcer(entryPath: string, command: ViteCommand, outputFilen
   return {
     name: `${PLUGIN_NAME}:entry-build`,
     enforce: 'post',
+    options: {
+      order: 'post',
+      handler(options) {
+        return entryUrlOptions(options, outputFilename);
+      },
+    },
     config: {
       order: 'post',
       handler(config) {
         config.build = entryBuildSettings(config.build, entryPath, command);
-        config.define = { ...config.define, ...entryDefine(outputFilename) };
         const renderBuiltUrl = entryRenderBuiltUrl(config.base, outputFilename, config.experimental?.renderBuiltUrl);
         if (renderBuiltUrl !== undefined) config.experimental = { ...config.experimental, renderBuiltUrl };
       },
@@ -640,7 +656,6 @@ function entryBuildEnforcer(entryPath: string, command: ViteCommand, outputFilen
       handler(name, config) {
         if (name !== 'client') return;
         config.build = entryBuildSettings(config.build, entryPath, command);
-        config.define = { ...config.define, ...entryDefine(outputFilename) };
       },
     },
   };

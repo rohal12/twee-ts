@@ -107,32 +107,53 @@ describe.runIf(browser !== undefined || process.env['CI'] !== undefined)(
   'an entry’s worker in Chromium (#290)',
   { timeout: 60_000 },
   () => {
-    describe.each(SETUPS)('under base $base, as $outputFilename', ({ base, outputFilename, head }) => {
-      it.each(BRANCHES)('loads and posts its message back: %s', async (branch) => {
-        const dir = makeProject({ ...FILES, 'head.html': head });
-        const plugin = tweeTsPlugin({
-          sources: [join(dir, 'story')],
-          format: 'runner-1',
-          entry: join(dir, 'entry.js'),
-          outputFilename,
-          compileOptions: {
-            formatPaths: [join(dir, 'formats')],
-            useTweegoPath: false,
-            noRemote: true,
-            headFile: join(dir, 'head.html'),
-          },
+    describe.each(['iife', 'es'] as const)('worker format %s (#590)', (workerFormat) => {
+      describe.each(SETUPS)('under base $base, as $outputFilename', ({ base, outputFilename, head }) => {
+        it.each(BRANCHES)('loads its own URL and resource and posts its message back: %s', async (branch) => {
+          const dir = makeProject({
+            ...FILES,
+            'head.html': head,
+            'worker-resource.txt': 'worker resource',
+            'worker.js': [
+              'import { answer } from "./answer.js";',
+              'const ownUrl = import.meta.url;',
+              'fetch(new URL("./worker-resource.txt?no-inline", import.meta.url))',
+              '  .then(response => response.text())',
+              '  .then(text => postMessage(ownUrl === self.location.href && text === "worker resource" ? answer : "wrong worker URL or resource"))',
+              '  .catch(error => postMessage(String(error)));',
+            ].join('\n'),
+          });
+          const plugin = tweeTsPlugin({
+            sources: [join(dir, 'story')],
+            format: 'runner-1',
+            entry: join(dir, 'entry.js'),
+            outputFilename,
+            compileOptions: {
+              formatPaths: [join(dir, 'formats')],
+              useTweegoPath: false,
+              noRemote: true,
+              headFile: join(dir, 'head.html'),
+            },
+          });
+          const common: InlineConfig = {
+            root: dir,
+            base,
+            publicDir: false,
+            plugins: [plugin],
+            logLevel: 'silent',
+            worker: { format: workerFormat },
+          };
+          // Deploy relative-base builds below a mount folder; the dev server serves them at its root.
+          const deployedAt = base === './' ? (branch === 'the dev server' ? '/' : '/published/') : base;
+          let origin: string;
+          if (branch === 'the dev server') {
+            origin = (await startServer({ ...common, server: { watch: null } })).url;
+          } else {
+            const own = branch === 'a build of its own' ? { rolldownOptions: { input: join(dir, 'extra.js') } } : {};
+            origin = await serveBuild(await buildFiles({ ...common, build: own }), deployedAt);
+          }
+          expect(await workerOutcome(`${origin}${deployedAt}${outputFilename}`)).toBe('worker:42');
         });
-        const common: InlineConfig = { root: dir, base, publicDir: false, plugins: [plugin], logLevel: 'silent' };
-        // Deploy relative-base builds below a mount folder; the dev server serves them at its root.
-        const deployedAt = base === './' ? (branch === 'the dev server' ? '/' : '/published/') : base;
-        let origin: string;
-        if (branch === 'the dev server') {
-          origin = (await startServer({ ...common, server: { watch: null } })).url;
-        } else {
-          const own = branch === 'a build of its own' ? { rolldownOptions: { input: join(dir, 'extra.js') } } : {};
-          origin = await serveBuild(await buildFiles({ ...common, build: own }), deployedAt);
-        }
-        expect(await workerOutcome(`${origin}${deployedAt}${outputFilename}`)).toBe('worker:42');
       });
     });
   },

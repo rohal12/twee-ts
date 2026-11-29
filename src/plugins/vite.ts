@@ -41,6 +41,7 @@ import {
   bundleEntry,
   ENTRY_INPUT_NAME,
   entryInputSettings,
+  entryUrlOptions,
   entryRenderBuiltUrl,
   entryCollisionMessage,
   entryAssetReferences,
@@ -267,14 +268,12 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
    * output is an array, which the entry's IIFE can't use); else the stand-in
    * input.
    */
-  const inputSettings = (
-    config: Readonly<UserConfig>,
-  ): { build: BuildEnvironmentOptions; define?: Record<string, string> } | undefined => {
+  const inputSettings = (config: Readonly<UserConfig>): { build: BuildEnvironmentOptions } | undefined => {
     if (namesInput(config)) return undefined;
     if (entryPath === undefined) return { build: inputOnly(EMPTY_INPUT) };
     const output = config.build?.rolldownOptions?.output;
     if (Array.isArray(output)) return { build: inputOnly(EMPTY_INPUT) };
-    return entryInputSettings(entryInput, entryPath, output, outputFilename);
+    return entryInputSettings(entryInput, entryPath, output);
   };
 
   /** Whether this instance's entry is an input of the build with this config. */
@@ -449,6 +448,14 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
     // The story belongs to the client build. A server or worker
     // environment a framework adds builds no copy of it.
     applyToEnvironment: (environment) => environment.name === CLIENT,
+
+    options: {
+      order: 'post',
+      handler(options) {
+        if (bundlesEntryInside(configOf(this))) return entryUrlOptions(options, outputFilename);
+        return undefined;
+      },
+    },
 
     // A build that bundles the entry inside itself finds the files it writes besides the story
     // from the output folder (see entryRenderBuiltUrl). Its input is the client environment's, which
