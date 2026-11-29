@@ -590,7 +590,7 @@ Without a `target`, `storyInspect` describes the source passages and treats a li
 | `[[Go->Hall]]`                           | `Hall`   |                                                                                                                 |
 | `[[Hall<-Go]]`                           | `Hall`   |                                                                                                                 |
 | `[[Go\|Hall][$visited to true]]`         | `Hall`   | With a setter                                                                                                   |
-| `[[Go\|"Hall"]]`                         | `Hall`   | A quoted string is taken by its value                                                                           |
+| `[[Go\|"Hall"]]`                         | `Hall`   | The exact passage name is preferred; otherwise the quoted string gives its value                                |
 | `[img[map.png][Hall]]`                   | `Hall`   | Image markup links to the passage of its link part                                                              |
 | `<<goto "Hall">>`                        | `Hall`   | Arguments may be double- or single-quoted, or bare words                                                        |
 | `<<link "Go" "Hall">><</link>>`          | `Hall`   |                                                                                                                 |
@@ -608,6 +608,8 @@ Without a `target`, `storyInspect` describes the source passages and treats a li
 | `<img data-passage="Hall">`              | nothing  | On `img`, `video`, `source` and `track`, `data-passage` names a media passage                                   |
 | `<span title="[[Hall]]">x</span>`        | nothing  | The text of a start tag is not markup                                                                           |
 | `<<include "Hall">>`                     | nothing  | Shows the passage without a link, so Hall is still an orphan unless something else links to it                  |
+
+Link and image markup, including macro markup arguments, and `data-passage` attributes first keep an existing passage name exactly, including literal quotes. Only when no passage has that name is a quoted destination decoded as a string. Ordinary macro string arguments such as `<<goto "Hall">>` already give the name `Hall`.
 
 A passage tagged `nobr` has its line breaks joined first, as SugarCube does. A script passage is JavaScript: only its strings are read, as markup (`$('#out').wiki('<<goto "Hall">>')` links to Hall), and code that builds a link while the story plays (`'<<goto "' + next + '">>'`, `Engine.play('Hall')`) names nothing. A stylesheet is CSS and links to nothing.
 

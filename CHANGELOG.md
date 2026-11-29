@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevent authored local and imported bindings from capturing the Vite entry’s generated `import.meta.url` and emitted asset URL references in development and both production build modes (#592).
+- Prefer existing literal passage names before decoding quoted link and image destinations in inspection and lint, including macro markup arguments, HTML links and script strings (#593).
+
 - Keep the page URL replacement out of Vite ES worker bundles, preserving the worker's own `import.meta.url` and resource URLs in development and production (#590).
 - Recover initially missing and deleted linked source/module targets in Rollup and Vite build watch, including missing intermediate links and parent folders (#588).
 - Reuse tracked watches for external source and module paths, preventing idle macOS rebuild loops and duplicate missing-link recovery watches while preserving symbolic-link parent steps (#586).

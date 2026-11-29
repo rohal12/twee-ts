@@ -81,7 +81,9 @@ async function devProblem(
   const page = await fetch(`${url}${deployedAt}${outputFilename}`);
   if (page.status !== 200) return `the story page answered ${page.status}`;
   const out = run(userScript(await page.text()), `${url}${deployedAt}${outputFilename}`);
-  const problem = foundProblem(out, () => undefined);
+  const problem = foundProblem(out, (found) =>
+    new URL(found).origin === new URL(url).origin ? undefined : `${found} is outside the dev server`,
+  );
   if (problem !== undefined) return problem;
   const found = out.url ?? out.worker;
   if (found === undefined || found.startsWith('data:')) return undefined;
@@ -99,7 +101,10 @@ async function buildProblem(
 ): Promise<string | undefined> {
   const files = await buildFiles({
     ...common,
-    build: branch === 'a build of its own' ? { rolldownOptions: { input: join(dir, 'extra.js') } } : {},
+    build: {
+      ...common.build,
+      ...(branch === 'a build of its own' ? { rolldownOptions: { input: join(dir, 'extra.js') } } : {}),
+    },
   });
   const out = run(userScript(textOf(files.get(outputFilename))), `http://localhost${deployedAt}${outputFilename}`);
   return foundProblem(out, (found) => {
@@ -151,6 +156,126 @@ describe.each(SETUPS)('an entry under base $base and outputFilename $outputFilen
 });
 
 const OWN_INPUT = (dir: string): BuildEnvironmentOptions => ({ rolldownOptions: { input: join(dir, 'extra.js') } });
+
+describe.each(BRANCHES)('authored bindings and entry URLs in %s (#592)', (branch) => {
+  it('reads the page URL only when the authored code uses it', async () => {
+    const dir = makeProject({
+      ...FILES,
+      'entry.js': 'out.read = (document) => import.meta.url;',
+    });
+    const common: InlineConfig = {
+      root: dir,
+      publicDir: false,
+      plugins: [
+        tweeTsPlugin({
+          sources: [join(dir, 'story')],
+          entry: join(dir, 'entry.js'),
+          format: 'test-format-1',
+          compileOptions: COMPILE,
+        }),
+      ],
+    };
+    let script: string;
+    if (branch === 'the dev server') {
+      const { url } = await startServer({ ...common, server: { watch: null } });
+      script = userScript(await (await fetch(url)).text());
+    } else {
+      const files = await buildFiles({ ...common, build: branch === 'a build of its own' ? OWN_INPUT(dir) : {} });
+      script = userScript(textOf(files.get('index.html')));
+    }
+    const out = { read: (_document: object): string => '' };
+    const context: { out: typeof out; document?: { URL: string } } = { out };
+    runInNewContext(script, context);
+    context.document = { URL: 'https://story.example/first.html' };
+    expect(out.read({ URL: 'https://wrong.invalid/' })).toBe(context.document.URL);
+    context.document.URL = 'https://story.example/second.html';
+    expect(out.read({ URL: 'https://wrong.invalid/' })).toBe(context.document.URL);
+  });
+
+  it.each(['./', '/published/'])(
+    'keeps late asset URL replacements independent of local bindings under %s',
+    async (base) => {
+      const dir = makeProject({
+        ...FILES,
+        'entry.js': `function read(document, globalThis, __tweeTsEntryGlobals, __tweeTsEntryGlobals_) {
+  return new URL('./image.png?no-inline', import.meta.url).href;
+}
+out.url = read({ URL: 'https://wrong.invalid/' }, {}, {}, {});`,
+      });
+      const outputFilename = 'nested/story.html';
+      const common: InlineConfig = {
+        root: dir,
+        base,
+        publicDir: false,
+        build: { minify: false },
+        plugins: [
+          tweeTsPlugin({
+            sources: [join(dir, 'story')],
+            entry: join(dir, 'entry.js'),
+            format: 'test-format-1',
+            outputFilename,
+            compileOptions: COMPILE,
+          }),
+        ],
+      };
+      const deployedAt = base === './' ? '/' : base;
+      const problem =
+        branch === 'the dev server'
+          ? await devProblem(common, deployedAt, outputFilename)
+          : await buildProblem(common, branch, dir, deployedAt, outputFilename);
+      expect(problem).toBeUndefined();
+    },
+  );
+
+  it.each(['index.html', 'nested/story.html'])('keeps the browser URL for %s', async (outputFilename) => {
+    const dir = makeProject({
+      ...FILES,
+      'bindings.js': `export const document = { URL: 'https://wrong.invalid/imported' };
+export const URL = class { constructor() { throw new Error('captured imported URL'); } };
+export const globalThis = {};
+export function imported(document, URL, globalThis, $inject_import_meta_url, __tweeTsEntryUrl, __tweeTsEntryUrl_) { return import.meta.url; }`,
+      'entry.js': `import { document, URL, globalThis, imported } from './bindings.js';
+const local = () => {
+  const document = { URL: 'https://wrong.invalid/local' };
+  const URL = class { constructor() { throw new Error('captured local URL'); } };
+  const globalThis = {};
+  const $inject_import_meta_url = 'wrong';
+  const __tweeTsEntryUrl = 'wrong';
+  const __tweeTsEntryUrl_ = 'wrong';
+  return [import.meta.url, document, URL, globalThis, $inject_import_meta_url, __tweeTsEntryUrl, __tweeTsEntryUrl_];
+};
+function parameter(document, URL, globalThis, $inject_import_meta_url, __tweeTsEntryUrl, __tweeTsEntryUrl_) { return import.meta.url; }
+out.urls = [import.meta.url, local()[0], parameter(document, URL, globalThis, 'wrong'), imported(document, URL, globalThis, 'wrong')];`,
+    });
+    const common: InlineConfig = {
+      root: dir,
+      base: './',
+      publicDir: false,
+      plugins: [
+        tweeTsPlugin({
+          sources: [join(dir, 'story')],
+          entry: join(dir, 'entry.js'),
+          format: 'test-format-1',
+          outputFilename,
+          compileOptions: COMPILE,
+        }),
+      ],
+    };
+    let script: string;
+    if (branch === 'the dev server') {
+      const { url } = await startServer({ ...common, server: { watch: null } });
+      script = userScript(await (await fetch(`${url}/${outputFilename}`)).text());
+    } else {
+      const files = await buildFiles({ ...common, build: branch === 'a build of its own' ? OWN_INPUT(dir) : {} });
+      script = userScript(textOf(files.get(outputFilename)));
+    }
+    const out: { urls?: string[] } = {};
+    const pageUrl = `https://story.example/app/${outputFilename}`;
+    runInNewContext(script, { out, URL, document: { URL: pageUrl } });
+    const expected = outputFilename === 'index.html' ? pageUrl : 'https://story.example/app/';
+    expect(out.urls).toEqual(Array<string>(4).fill(expected));
+  });
+});
 
 describe('a relative base and a nested outputFilename (#289)', () => {
   it.each(['inside the build', 'a build of its own'] as const)(
