@@ -140,7 +140,8 @@ function entryPageUrl(outputFilename: string, globals?: string): string {
   const depth = folderDepth(outputFilename);
   const document = globals === undefined ? 'document' : `${globals}.document`;
   const ctor = globals === undefined ? 'URL' : `${globals}.URL`;
-  return depth === 0 ? `${document}.URL` : `new ${ctor}(${JSON.stringify('../'.repeat(depth))}, ${document}.URL).href`;
+  // Only the numeric folder count enters the generated expression; authored filename text never becomes code.
+  return depth === 0 ? `${document}.URL` : `new ${ctor}('../'.repeat(${String(depth)}), ${document}.URL).href`;
 }
 
 /** Collect identifiers from transformed modules; the bundler validates their script or module source goal. */
