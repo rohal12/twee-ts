@@ -191,7 +191,7 @@ export function entryUrlOptions(
           return source === id ? id : undefined;
         },
         load(source) {
-          return source === id ? `export const url = ${entryPageUrl(outputFilename)};` : undefined;
+          return source === id ? `export function url() { return ${entryPageUrl(outputFilename)}; }` : undefined;
         },
         transform: {
           order: 'post',
@@ -201,7 +201,7 @@ export function entryUrlOptions(
             if (!hasMeta) return undefined;
             const name = unusedEntryName(names);
             return transformWithOxc(code, filename, {
-              define: { 'import.meta.url': name },
+              define: { 'import.meta.url': `${name}()` },
               inject: { [name]: [id, 'url'] },
               sourcemap: true,
             });

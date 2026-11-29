@@ -158,6 +158,40 @@ describe.each(SETUPS)('an entry under base $base and outputFilename $outputFilen
 const OWN_INPUT = (dir: string): BuildEnvironmentOptions => ({ rolldownOptions: { input: join(dir, 'extra.js') } });
 
 describe.each(BRANCHES)('authored bindings and entry URLs in %s (#592)', (branch) => {
+  it('reads the page URL only when the authored code uses it', async () => {
+    const dir = makeProject({
+      ...FILES,
+      'entry.js': 'out.read = (document) => import.meta.url;',
+    });
+    const common: InlineConfig = {
+      root: dir,
+      publicDir: false,
+      plugins: [
+        tweeTsPlugin({
+          sources: [join(dir, 'story')],
+          entry: join(dir, 'entry.js'),
+          format: 'test-format-1',
+          compileOptions: COMPILE,
+        }),
+      ],
+    };
+    let script: string;
+    if (branch === 'the dev server') {
+      const { url } = await startServer({ ...common, server: { watch: null } });
+      script = userScript(await (await fetch(url)).text());
+    } else {
+      const files = await buildFiles({ ...common, build: branch === 'a build of its own' ? OWN_INPUT(dir) : {} });
+      script = userScript(textOf(files.get('index.html')));
+    }
+    const out = { read: (_document: object): string => '' };
+    const context: { out: typeof out; document?: { URL: string } } = { out };
+    runInNewContext(script, context);
+    context.document = { URL: 'https://story.example/first.html' };
+    expect(out.read({ URL: 'https://wrong.invalid/' })).toBe(context.document.URL);
+    context.document.URL = 'https://story.example/second.html';
+    expect(out.read({ URL: 'https://wrong.invalid/' })).toBe(context.document.URL);
+  });
+
   it.each(['./', '/published/'])(
     'keeps late asset URL replacements independent of local bindings under %s',
     async (base) => {
