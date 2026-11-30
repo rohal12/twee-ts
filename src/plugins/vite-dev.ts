@@ -808,7 +808,7 @@ export async function setUpDevStory(server: ViteDevServer, dev: DevStoryOptions)
       // Input-only stories can release a retained target too, by retargeting a named input link.
       watchEntryFiles(entryWatchTargets());
       const story = await compileStory(options.compile(entrySources(entry)), outputs, cache);
-      checkEntryStyleBase(story.output, entry);
+      if (outputMode === 'html') checkEntryStyleBase(story.output, entry);
       for (const warning of story.warnings) config.logger.warn(`[twee-ts] ${warning}`);
       // Only a playable page can run the client; other outputs are served as compiled.
       html = outputMode === 'html' ? dev.injectClient(story.output, base) : story.output;

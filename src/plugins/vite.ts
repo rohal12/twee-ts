@@ -707,14 +707,9 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
           // Chunk moduleIds omit tree-shaken modules; CSS and worker plugins also read files registered only
           // with addWatchFile. Protect all of them, including the entry itself, from the story's write.
           const entryFiles = storyInputs(this.environment.getTopLevelConfig());
-          story = await compileStory(
-            resolved.compile(entrySources(entry)),
-            configOutputs(config, record),
-            cache,
-            true,
-            entryFiles,
-          );
-          checkEntryStyleBase(story.output, entry);
+          const compileOptions = resolved.compile(entrySources(entry));
+          story = await compileStory(compileOptions, configOutputs(config, record), cache, true, entryFiles);
+          if ((compileOptions.outputMode ?? 'html') === 'html') checkEntryStyleBase(story.output, entry);
         } catch (e) {
           return this.error(fatalError(e));
         }

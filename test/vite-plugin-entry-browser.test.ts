@@ -101,6 +101,78 @@ const SETUPS = [
   { base: './', outputFilename: 'index.html', head: '<base href="/elsewhere/">' },
 ] as const;
 
+describe.runIf(browser !== undefined || process.env['CI'] !== undefined)(
+  'imported entry assets with an external document base in Chromium (#595)',
+  { timeout: 60_000 },
+  () => {
+    describe.each(BRANCHES)('%s', (branch) => {
+      it.each(
+        [undefined, '/'].flatMap((base) =>
+          ['index.html', 'nested/story.html'].map((outputFilename) => ({ base, outputFilename })),
+        ),
+      )(
+        'loads the image from the story origin with base $base as $outputFilename',
+        async ({ base, outputFilename }) => {
+          if (browser === undefined) throw new Error('No Chromium could be launched: set CHROME_PATH.');
+          const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+          const dir = makeProject({
+            'story.tw': STORY,
+            'head.html': '<base href="https://elsewhere.invalid/">',
+            'entry.js':
+              'import image from "./image.svg?no-inline"; document.body.style.backgroundImage = `url("${image}")`;',
+            'image.svg': svg,
+            'extra.js': 'globalThis.extra = 1;',
+          });
+          const common: InlineConfig = {
+            root: dir,
+            ...(base === undefined ? {} : { base }),
+            publicDir: false,
+            plugins: [
+              tweeTsPlugin({
+                sources: [join(dir, 'story.tw')],
+                entry: join(dir, 'entry.js'),
+                outputFilename,
+                format: 'sugarcube-2',
+                compileOptions: {
+                  formatPaths: [join(import.meta.dirname, 'fixtures', 'sugarcube-oracle')],
+                  useTweegoPath: false,
+                  noRemote: true,
+                  headFile: join(dir, 'head.html'),
+                },
+              }),
+            ],
+          };
+          const origin =
+            branch === 'the dev server'
+              ? (await startServer({ ...common, server: { watch: null } })).url
+              : await serveBuild(
+                  await buildFiles({
+                    ...common,
+                    build: branch === 'a build of its own' ? { rolldownOptions: { input: join(dir, 'extra.js') } } : {},
+                  }),
+                  '/',
+                );
+          const page = await browser.newPage();
+          try {
+            await page.route('https://elsewhere.invalid/**', (route) =>
+              route.fulfill({ contentType: 'image/svg+xml', body: svg }),
+            );
+            const image = page.waitForResponse((response) => response.url().endsWith('/image.svg'));
+            await page.goto(`${origin}/${outputFilename}`);
+            const response = await image;
+            expect(response.url()).toBe(`${origin}/image.svg`);
+            expect(response.status()).toBe(200);
+            await page.waitForSelector('#passages .passage');
+            expect(await page.locator('#passages .passage').textContent()).toContain('Hello from the story.');
+          } finally {
+            await page.close();
+          }
+        },
+      );
+    });
+  },
+);
+
 // A test builds the story and loads it in Chromium, waiting up to 15 s for the worker; the first of them also pays
 // for the browser's first page, so the default 5 s limit is shorter than the wait inside it.
 describe.runIf(browser !== undefined || process.env['CI'] !== undefined)(
