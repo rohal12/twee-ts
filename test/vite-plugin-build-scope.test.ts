@@ -267,7 +267,9 @@ describe('vite plugin: an entry bundled by a build of its own', () => {
       build: landingInput(dir),
       plugins: [storyPlugin(dir, 'a', entryOf(dir, 'a'))],
     });
-    expect(runEntry(userScript(textOf(files.get('a.html'))))).toEqual({ k: '/keep.png' });
+    expect(runEntry(userScript(textOf(files.get('a.html'))), 'https://story.example/a.html')).toEqual({
+      k: 'https://story.example/keep.png',
+    });
     expect(new Uint8Array(Buffer.from(files.get('keep.png') ?? ''))).toEqual(new Uint8Array(16).fill(5));
     expect(textOf(files.get('index.html'))).toContain('LANDING');
   });
