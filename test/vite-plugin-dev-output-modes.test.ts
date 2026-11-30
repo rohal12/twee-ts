@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
-import { compile, parseTwee } from '../src/index.js';
+import { compile, decompileHTML, parseTwee } from '../src/index.js';
 import type { OutputMode } from '../src/index.js';
 import { tweeTsPlugin } from '../src/plugins/vite.js';
 import {
@@ -16,6 +16,7 @@ import {
   COMPILE,
   STORY,
   storyWith,
+  startServer,
 } from './helpers/plugins.js';
 
 let server: ViteDevServer | undefined;
@@ -33,6 +34,60 @@ const MODES: readonly (readonly [OutputMode, string, string])[] = [
   ['twine2-archive', 'story.html', 'text/html'],
   ['twine1-archive', 'story.html', 'text/html'],
 ];
+
+describe.each(['inside the build', 'a build of its own', 'the dev server'] as const)(
+  'entry stylesheets in non-playable exports: %s (#596)',
+  (branch) => {
+    it.each(MODES)('preserves literal base markup in %s', async (outputMode, outputFilename, mediaType) => {
+      const passageText = '<base href="https://elsewhere.invalid/">';
+      const root = makeProject({
+        'story/start.tw': storyWith(passageText),
+        'entry.js': 'import "./style.css"; globalThis.entryLoaded = true;',
+        'style.css': 'body { background: url("./image.png?no-inline"); }',
+        'image.png': Buffer.from([1, 2, 3]),
+        'outer.js': 'globalThis.outer = true;',
+      });
+      const config = {
+        root,
+        base: './',
+        publicDir: false as const,
+        plugins: [
+          tweeTsPlugin({
+            sources: [join(root, 'story')],
+            entry: join(root, 'entry.js'),
+            outputFilename,
+            compileOptions: { outputMode },
+          }),
+        ],
+      };
+      let output: string;
+      let contentType = mediaType;
+      if (branch === 'the dev server') {
+        const { url } = await startServer({ ...config, server: { watch: null } });
+        const response = await fetch(`${url}/${outputFilename}`);
+        output = await response.text();
+        contentType = response.headers.get('content-type') ?? '';
+      } else {
+        const files = await buildFiles({
+          ...config,
+          build: branch === 'a build of its own' ? { rolldownOptions: { input: join(root, 'outer.js') } } : {},
+        });
+        output = textOf(files.get(outputFilename));
+      }
+      const passages =
+        outputMode === 'json'
+          ? (JSON.parse(output) as { passages: { name: string; text: string }[] }).passages
+          : outputMode === 'twee1' || outputMode === 'twee3'
+            ? parseTwee(output).passages
+            : decompileHTML(output).story.passages;
+      expect(passages.find((p) => p.name === 'Start')?.text).toBe(passageText);
+      expect(output).toContain('entryLoaded');
+      expect(output).toContain('image.png');
+      expect(output).not.toContain('/@vite/client');
+      expect(contentType).toContain(mediaType);
+    });
+  },
+);
 
 /** What a consumer reads from each output: the story name, or the passage names in order. */
 const structure: Record<OutputMode, (text: string) => unknown> = {

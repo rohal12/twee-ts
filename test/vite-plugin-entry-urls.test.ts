@@ -336,40 +336,56 @@ describe('a relative base and a nested outputFilename (#289)', () => {
   );
 });
 
-describe.each(['inside the build', 'a build of its own'] as const)('a document base with %s (#289)', (branch) => {
-  it.each(['index.html', 'nested/story.html'])(
-    'anchors an imported asset with a root-relative Vite base: %s',
-    async (outputFilename) => {
-      const dir = makeProject({
-        ...FILES,
-        'head.html': '<base href="https://elsewhere.example/">',
-        'entry.js': 'import image from "./image.png?no-inline"; out.url = image;',
-      });
+describe.each(BRANCHES)('a document base with %s (#595)', (branch) => {
+  it.each(
+    [undefined, '/', '/published/'].flatMap((base) =>
+      ['index.html', 'nested/story.html'].map((outputFilename) => ({ base, outputFilename })),
+    ),
+  )('anchors an imported asset with Vite base $base as $outputFilename', async ({ base, outputFilename }) => {
+    const dir = makeProject({
+      ...FILES,
+      'head.html': '<base href="https://elsewhere.example/">',
+      'entry.js': 'import image from "./image.png?no-inline"; out.url = image;',
+    });
+    const common: InlineConfig = {
+      root: dir,
+      ...(base === undefined ? {} : { base }),
+      publicDir: false,
+      plugins: [
+        tweeTsPlugin({
+          sources: [join(dir, 'story')],
+          entry: join(dir, 'entry.js'),
+          format: 'test-format-1',
+          outputFilename,
+          compileOptions: { ...COMPILE, headFile: join(dir, 'head.html') },
+        }),
+      ],
+    };
+    const deployedAt = base ?? '/';
+    let origin: string;
+    let script: string;
+    let asset: string | Uint8Array | undefined;
+    if (branch === 'the dev server') {
+      const { url } = await startServer({ ...common, server: { watch: null } });
+      origin = url;
+      script = userScript(await (await fetch(`${url}${deployedAt}${outputFilename}`)).text());
+      asset = new Uint8Array(await (await fetch(`${url}${deployedAt}image.png`)).arrayBuffer());
+    } else {
       const files = await buildFiles({
-        root: dir,
-        base: '/published/',
-        publicDir: false,
-        plugins: [
-          tweeTsPlugin({
-            sources: [join(dir, 'story')],
-            entry: join(dir, 'entry.js'),
-            format: 'test-format-1',
-            outputFilename,
-            compileOptions: { ...COMPILE, headFile: join(dir, 'head.html') },
-          }),
-        ],
+        ...common,
         build: branch === 'a build of its own' ? OWN_INPUT(dir) : {},
       });
-      const out = run(
-        userScript(textOf(files.get(outputFilename))),
-        `https://story.example/published/${outputFilename}`,
-        'https://elsewhere.example/',
-      );
-      expect(out.url).toBe('https://story.example/published/image.png');
-      expect(files.has('image.png')).toBe(true);
-    },
-  );
+      origin = 'https://story.example';
+      script = userScript(textOf(files.get(outputFilename)));
+      asset = files.get('image.png');
+    }
+    const out = run(script, `${origin}${deployedAt}${outputFilename}`, 'https://elsewhere.example/');
+    expect(out.url).toBe(`${origin}${deployedAt}image.png`);
+    expect(typeof asset === 'string' ? asset : [...(asset ?? [])]).toEqual([1, 2, 3]);
+  });
+});
 
+describe.each(['inside the build', 'a build of its own'] as const)('a document base with %s (#289)', (branch) => {
   describe.each(['index.html', 'nested/story.html'])('output %s', (outputFilename) => {
     it.each(['an asset URL that is not inlined', 'a worker URL'] as const)(
       'anchors %s to the story location',

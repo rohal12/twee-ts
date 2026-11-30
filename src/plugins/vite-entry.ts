@@ -300,14 +300,14 @@ function folderDepth(outputFilename: string): number {
  * the build bundles nothing else.
  */
 export function entryRenderBuiltUrl(
-  base: string | undefined,
+  base = '/',
   outputFilename: string,
   user: RenderBuiltAssetUrl | undefined,
   runtimeNames: ReadonlySet<string>,
 ): RenderBuiltAssetUrl | undefined {
   const depth = folderDepth(outputFilename);
   const relative = base === '' || base === './';
-  if (!relative && (base === undefined || !base.startsWith('/') || base.startsWith('//'))) return user;
+  if (!relative && (!base.startsWith('/') || base.startsWith('//'))) return user;
   return (filename, type) => {
     const own = user?.(filename, type);
     if (own !== undefined) return own;

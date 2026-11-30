@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Apply Vite's default `/` base when anchoring imported entry assets to the story's origin in development and both production build modes (#595).
+- Restrict entry stylesheet base validation to playable HTML, preserving literal base markup in JSON, Twee and archive exports (#596).
+
 - Prevent authored local and imported bindings from capturing the Vite entry’s generated `import.meta.url` and emitted asset URL references in development and both production build modes (#592).
 - Prefer existing literal passage names before decoding quoted link and image destinations in inspection and lint, including macro markup arguments, HTML links and script strings (#593).
 
