@@ -37,6 +37,7 @@ const ENTRIES = {
   'a worker URL': 'new Worker(new URL("./worker.js", import.meta.url), { type: "module" });',
   'a worker imported with ?worker&inline': 'import Worker from "./worker.js?worker&inline"; out.ctor = typeof Worker;',
   'an imported image': 'import image from "./image.png"; out.url = image;',
+  'an imported image that is not inlined': 'import image from "./image.png?no-inline"; out.url = image;',
 } as const;
 
 type Branch = 'inside the build' | 'a build of its own' | 'the dev server';
@@ -123,8 +124,12 @@ interface Setup {
 const SETUPS: readonly Setup[] = [
   { base: '/', outputFilename: 'index.html' },
   { base: '/app/', outputFilename: 'index.html' },
+  { base: '/published', outputFilename: 'index.html' },
+  { base: '/published/', outputFilename: 'index.html' },
   { base: './', outputFilename: 'index.html' },
   { base: '/', outputFilename: 'nested/story.html' },
+  { base: '/published', outputFilename: 'nested/story.html' },
+  { base: '/published/', outputFilename: 'nested/story.html' },
   // Vite makes file URLs relative to the page here, which is not the output folder (#289).
   { base: './', outputFilename: 'nested/story.html' },
   { base: './', outputFilename: 'a/b/story.html' },
@@ -144,7 +149,7 @@ describe.each(SETUPS)('an entry under base $base and outputFilename $outputFilen
       });
       const common: InlineConfig = { root: dir, base, publicDir: false, plugins: [plugin] };
       // The page URL is where the story is deployed: under the base, which a relative base leaves at the site root.
-      const deployedAt = base === './' || base === '' ? '/' : base;
+      const deployedAt = base === './' || base === '' ? '/' : `${base.replace(/\/$/, '')}/`;
 
       const problem =
         branch === 'the dev server'
@@ -308,32 +313,45 @@ describe('a relative base and a nested outputFilename (#289)', () => {
       expect(files.has(found)).toBe(true);
     },
   );
+});
 
-  it.each(['inside the build', 'a build of its own'] as const)(
-    "lets the config's own renderBuiltUrl decide first: %s",
-    async (branch) => {
-      const dir = makeProject({
-        ...FILES,
-        'entry.js': 'globalThis.out = new URL("./image.png?no-inline", import.meta.url).href;\n',
-      });
-      const plugin = tweeTsPlugin({
-        sources: [join(dir, 'story')],
-        format: 'test-format-1',
-        entry: join(dir, 'entry.js'),
-        outputFilename: 'nested/story.html',
-        compileOptions: COMPILE,
-      });
-      const files = await buildFiles({
-        root: dir,
-        base: './',
-        publicDir: false,
-        plugins: [plugin],
-        experimental: { renderBuiltUrl: (filename) => `https://cdn.example/${filename}` },
-        build: branch === 'a build of its own' ? OWN_INPUT(dir) : {},
-      });
-      expect(userScript(textOf(files.get('nested/story.html')))).toContain('https://cdn.example/image.png');
-    },
-  );
+describe.each(BRANCHES)('entry URL rendering with %s (#601)', (branch) => {
+  it.each(
+    ['./', '/published', '/published/', 'https://story.example/published', 'https://story.example/published/'].flatMap(
+      (base) => (base.startsWith('https:') ? [true, false] : [true]).map((custom) => ({ base, custom })),
+    ),
+  )('uses the deployment URL or custom renderBuiltUrl under $base with custom $custom', async ({ base, custom }) => {
+    const dir = makeProject({
+      ...FILES,
+      'entry.js': 'out.url = new URL("./image.png?no-inline", import.meta.url).href;\n',
+    });
+    const plugin = tweeTsPlugin({
+      sources: [join(dir, 'story')],
+      format: 'test-format-1',
+      entry: join(dir, 'entry.js'),
+      outputFilename: 'nested/story.html',
+      compileOptions: COMPILE,
+    });
+    const common: InlineConfig = {
+      root: dir,
+      base,
+      publicDir: false,
+      plugins: [plugin],
+      experimental: custom ? { renderBuiltUrl: (filename) => `https://cdn.example/${filename}` } : {},
+    };
+    let script: string;
+    if (branch === 'the dev server') {
+      const { url } = await startServer({ ...common, server: { watch: null } });
+      const deployedAt = base === './' ? '/' : `${new URL(base, url).pathname.replace(/\/$/, '')}/`;
+      script = userScript(await (await fetch(`${url}${deployedAt}nested/story.html`)).text());
+    } else {
+      const files = await buildFiles({ ...common, build: branch === 'a build of its own' ? OWN_INPUT(dir) : {} });
+      script = userScript(textOf(files.get('nested/story.html')));
+    }
+    expect(run(script, 'https://story.example/published/nested/story.html').url).toBe(
+      custom ? 'https://cdn.example/image.png' : 'https://story.example/published/image.png',
+    );
+  });
 });
 
 describe.each(BRANCHES)('a document base with %s (#595)', (branch) => {
