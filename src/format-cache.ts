@@ -73,6 +73,8 @@ export interface CacheRecord {
   readonly fetchedAt: string;
   /** The URL the main file was downloaded from. */
   readonly downloadUrl: string;
+  /** The final resource these validators describe; absent in older records, which need an unconditional refresh. */
+  readonly validatorUrl?: string | undefined;
   /** Validators from the response, for a conditional request when a format URL is checked again. */
   readonly etag?: string | undefined;
   readonly lastModified?: string | undefined;
@@ -210,6 +212,7 @@ function parseRecord(key: string, json: unknown): CacheRecord | undefined {
     dir,
     fetchedAt,
     downloadUrl,
+    validatorUrl: optionalString(json['validatorUrl']),
     etag: optionalString(json['etag']),
     lastModified: optionalString(json['lastModified']),
   };
@@ -349,6 +352,7 @@ export function writeEntry(record: NewRecord, files: ReadonlyMap<string, Uint8Ar
     dir,
     fetchedAt: record.fetchedAt,
     downloadUrl: record.downloadUrl,
+    ...(record.validatorUrl === undefined ? {} : { validatorUrl: record.validatorUrl }),
     ...(record.etag === undefined ? {} : { etag: record.etag }),
     ...(record.lastModified === undefined ? {} : { lastModified: record.lastModified }),
   };

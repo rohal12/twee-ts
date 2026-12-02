@@ -230,6 +230,7 @@ function waitOptions(options: RemoteFetchOptions, what: string, url: string): Wa
 
 /** Validators of a cached copy, sent so that an unchanged resource is not downloaded again. */
 interface Validators {
+  readonly validatorUrl?: string | undefined;
   readonly etag?: string | undefined;
   readonly lastModified?: string | undefined;
 }
@@ -394,16 +395,22 @@ async function fetchBytesVia(
 ): Promise<Fetched> {
   const fail = (reason: string, cause?: unknown): Error =>
     new Error(`Failed to ${what} from ${url}: ${reason}`, cause === undefined ? undefined : { cause });
-  const headers = new Headers();
-  if (validators.etag !== undefined) headers.set('if-none-match', validators.etag);
-  if (validators.lastModified !== undefined) headers.set('if-modified-since', validators.lastModified);
-  const init: RequestInit = { signal, headers, redirect: 'manual', ...(dispatcher && { dispatcher }) };
+  const init: RequestInit = { signal, redirect: 'manual', ...(dispatcher && { dispatcher }) };
   let res: Response;
   let finalUrl = url;
+  let conditional = false;
   let sawHttps = new URL(url).protocol === 'https:';
   for (let hops = 0; ; hops++) {
+    // Validators describe one resource's bytes, never the redirecting URL or a different target.
+    const headers = new Headers();
+    conditional =
+      finalUrl === validators.validatorUrl && (validators.etag !== undefined || validators.lastModified !== undefined);
+    if (conditional) {
+      if (validators.etag !== undefined) headers.set('if-none-match', validators.etag);
+      if (validators.lastModified !== undefined) headers.set('if-modified-since', validators.lastModified);
+    }
     try {
-      res = await fetch(finalUrl, init);
+      res = await fetch(finalUrl, { ...init, headers });
     } catch (e) {
       throw fail(describeFetchError(e), e);
     }
@@ -423,13 +430,14 @@ async function fetchBytesVia(
       );
     }
     sawHttps ||= next.protocol === 'https:';
+    next.hash = '';
     finalUrl = next.href;
   }
   const fromHeaders = {
     etag: res.headers.get('etag') ?? undefined,
     lastModified: res.headers.get('last-modified') ?? undefined,
   };
-  if (res.status === 304 && (validators.etag !== undefined || validators.lastModified !== undefined)) {
+  if (res.status === 304 && conditional) {
     await res.body?.cancel();
     return { notModified: true, bytes: new Uint8Array(0), url: finalUrl, ...fromHeaders };
   }
@@ -454,7 +462,13 @@ function sharedFetch(
   options: RemoteFetchOptions,
   validators: Validators = {},
 ): Promise<Fetched> {
-  const key = JSON.stringify([what, url, validators.etag ?? null, validators.lastModified ?? null]);
+  const key = JSON.stringify([
+    what,
+    url,
+    validators.validatorUrl ?? null,
+    validators.etag ?? null,
+    validators.lastModified ?? null,
+  ]);
   return shareRequest(key, waitOptions(options, what, url), (signal) => fetchBytes(url, what, signal, validators));
 }
 
@@ -845,6 +859,7 @@ export async function obtainUrlFormat(url: string, options: RemoteFetchOptions =
     main: 'format.js',
     fetchedAt: new Date().toISOString(),
     downloadUrl: url,
+    validatorUrl: fetched.url,
     etag: fetched.etag,
     lastModified: fetched.lastModified,
   };
