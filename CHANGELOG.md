@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use Vite's resolved development base for bundled entry assets, workers, CSS resources and `import.meta.env.BASE_URL`, keeping full deployment origins for production (#603).
+- Scope remote format cache validators to their final response URL, so changed redirects fetch the new engine even when targets share an ETag or Last-Modified value; refresh older cache records safely while preserving offline use (#604).
 - Normalize trailing slashes in root-relative Vite bases for entry asset and worker URLs in development and both production build modes (#601).
 - Apply Vite's default `/` base when anchoring imported entry assets to the story's origin in development and both production build modes (#595).
 - Restrict entry stylesheet base validation to playable HTML, preserving literal base markup in JSON, Twee and archive exports (#596).

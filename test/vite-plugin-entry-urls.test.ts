@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { BuildEnvironmentOptions, InlineConfig } from 'vite';
 import { runInNewContext } from 'node:vm';
 import { tweeTsPlugin } from '../src/plugins/vite.js';
+import { decompileHTML } from '../src/html-parser.js';
 import {
   COMPILE,
   STORY,
@@ -47,6 +48,8 @@ interface Observed {
   url?: string;
   ctor?: string;
   worker?: string;
+  base?: string;
+  publicUrl?: string;
 }
 
 /** Runs a story script as the story page would: a classic script, with a Worker that records its URL. */
@@ -340,17 +343,71 @@ describe.each(BRANCHES)('entry URL rendering with %s (#601)', (branch) => {
       experimental: custom ? { renderBuiltUrl: (filename) => `https://cdn.example/${filename}` } : {},
     };
     let script: string;
+    let pageUrl = 'https://story.example/published/nested/story.html';
     if (branch === 'the dev server') {
       const { url } = await startServer({ ...common, server: { watch: null } });
       const deployedAt = base === './' ? '/' : `${new URL(base, url).pathname.replace(/\/$/, '')}/`;
-      script = userScript(await (await fetch(`${url}${deployedAt}nested/story.html`)).text());
+      pageUrl = `${url}${deployedAt}nested/story.html`;
+      script = userScript(await (await fetch(pageUrl)).text());
     } else {
       const files = await buildFiles({ ...common, build: branch === 'a build of its own' ? OWN_INPUT(dir) : {} });
       script = userScript(textOf(files.get('nested/story.html')));
     }
-    expect(run(script, 'https://story.example/published/nested/story.html').url).toBe(
-      custom ? 'https://cdn.example/image.png' : 'https://story.example/published/image.png',
+    expect(run(script, pageUrl).url).toBe(
+      custom ? 'https://cdn.example/image.png' : new URL('/published/image.png', pageUrl).href,
     );
+  });
+});
+
+describe('a full deployment base in development (#603)', () => {
+  it.each(
+    ['https://cdn.invalid/published', 'https://cdn.invalid/published/'].flatMap((base) =>
+      [false, true].map((configHook) => ({ base, configHook })),
+    ),
+  )('serves entry resources locally under $base with config hook $configHook', async ({ base, configHook }) => {
+    const dir = makeProject({
+      ...FILES,
+      'public/logo.png': Buffer.from([4, 5, 6]),
+      'style.css': 'body { background: url("./image.png?no-inline"); }',
+      'entry.js': `import image from './image.png?no-inline';
+          import logo from '/logo.png?no-inline';
+          import './style.css';
+          out.url = image; out.publicUrl = logo; out.base = import.meta.env.BASE_URL;
+          new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });`,
+    });
+    const { url } = await startServer({
+      root: dir,
+      base,
+      server: { watch: null },
+      plugins: [
+        ...(configHook ? [{ name: 'deployment-base', config: () => ({ base }) }] : []),
+        tweeTsPlugin({
+          sources: [join(dir, 'story')],
+          entry: join(dir, 'entry.js'),
+          outputFilename: 'nested/story.html',
+          format: 'test-format-1',
+          compileOptions: COMPILE,
+        }),
+      ],
+    });
+    const pageUrl = `${url}/published/nested/story.html`;
+    const page = await fetch(pageUrl);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    const out = run(userScript(html), pageUrl);
+    expect(out.base).toBe('/published/');
+    const style = decompileHTML(html).story.passages.find((p) => p.tags.includes('stylesheet'))?.text ?? '';
+    const cssUrl = /url\("?([^"\)]+)"?\)/.exec(style)?.[1];
+    expect(cssUrl).toBe('/published/image.png');
+    for (const resource of [out.url, out.publicUrl, out.worker, cssUrl]) {
+      expect(resource).toBeDefined();
+      const assetUrl = new URL(resource ?? '', pageUrl);
+      expect(assetUrl.origin).toBe(url);
+      expect(assetUrl.pathname).toMatch(/^\/published\//);
+      const response = await fetch(assetUrl);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).not.toContain('text/html');
+    }
   });
 });
 

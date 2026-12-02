@@ -714,7 +714,12 @@ function entryBuildSettings(
  * reads), so no setting from the user or a plugin makes the entry build build
  * or write anything else.
  */
-function entryBuildEnforcer(entryPath: string, command: ViteCommand, outputFilename: string): Plugin {
+function entryBuildEnforcer(
+  entryPath: string,
+  command: ViteCommand,
+  outputFilename: string,
+  developmentBase?: string,
+): Plugin {
   const runtimeNames = new Set<string>();
   return {
     name: `${PLUGIN_NAME}:entry-build`,
@@ -728,6 +733,8 @@ function entryBuildEnforcer(entryPath: string, command: ViteCommand, outputFilen
     config: {
       order: 'post',
       handler(config) {
+        // This nested build must use the outer server's resolved base, including after user config hooks.
+        if (developmentBase !== undefined) config.base = developmentBase;
         config.build = entryBuildSettings(config.build, entryPath, command);
         const renderBuiltUrl = entryRenderBuiltUrl(
           config.base,
@@ -1216,7 +1223,7 @@ export async function bundleEntry(
     plugins: [
       assetReferences.plugin,
       ...plugins,
-      entryBuildEnforcer(entryPath, command, outputFilename),
+      entryBuildEnforcer(entryPath, command, outputFilename, command === 'serve' ? config.base : undefined),
       recordWatchFiles(watchFiles, config.root, observer).plugin,
     ],
     // A worker the entry starts is bundled by a build nested in this one, with the plugins of `worker.plugins`:
