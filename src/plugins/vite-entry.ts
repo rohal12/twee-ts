@@ -308,6 +308,8 @@ export function entryRenderBuiltUrl(
   const depth = folderDepth(outputFilename);
   const relative = base === '' || base === './';
   if (!relative && (!base.startsWith('/') || base.startsWith('//'))) return user;
+  // Config hooks run before Vite adds the trailing slash to its resolved deployment base.
+  const deploymentBase = base.endsWith('/') ? base : `${base}/`;
   return (filename, type) => {
     const own = user?.(filename, type);
     if (own !== undefined) return own;
@@ -319,7 +321,7 @@ export function entryRenderBuiltUrl(
       // Vite's encoding: escape literal percent signs in the path only, as its own URL runtimes do.
       const path = filename.replace(/^[^?#]*/, (pathname) => pathname.replaceAll('%', '%25'));
       return {
-        runtime: `new ${globals}.URL(${JSON.stringify(relative ? path : `${base}${path}`)}, ${outputFolder}).href`,
+        runtime: `new ${globals}.URL(${JSON.stringify(relative ? path : `${deploymentBase}${path}`)}, ${outputFolder}).href`,
       };
     }
     // String replacements go through Vite's path encoding after this callback returns.
