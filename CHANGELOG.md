@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Index individually named module roots during exclusion batches, avoiding repeated identity checks for each excluded source (#607).
+- Skip empty output-directory checks and carry resolved directory identities down ordinary source walks, avoiding repeated full-path resolution on deep trees (#609).
 - Bound whitespace word-count cache work for long custom-element contexts with many children (#606).
 - Share module-membership discovery within Vite input walks and Vite/Rollup watch-plan traversals, avoiding repeated filesystem validation for every excluded source while keeping event checks live (#607).
 - Use Vite's resolved development base for bundled entry assets, workers, CSS resources and `import.meta.env.BASE_URL`, keeping full deployment origins for production (#603).

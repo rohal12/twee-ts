@@ -240,7 +240,7 @@ describe('vite plugin dev: the request catch-up reuses its walk of the inputs (#
   );
 
   it.each(
-    (['folders', 'flat', 'links', 'no excludes'] as const).filter(
+    (['folders', 'flat', 'links', 'named files', 'named folders', 'no excludes'] as const).filter(
       (kind) => kind !== 'links' || process.platform !== 'win32',
     ),
   )('bounds module filesystem work during dev startup with %s (#607)', async (kind) => {
@@ -252,20 +252,24 @@ describe('vite plugin dev: the request catch-up reuses its walk of the inputs (#
       fs.mkdirSync(modules);
       fs.mkdirSync(join(dir, 'story/excluded'));
       fs.mkdirSync(join(dir, 'shared'));
+      const named: string[] = [];
       for (let i = 0; i < n; i++) {
         fs.writeFileSync(join(dir, 'story/excluded', `${String(i)}.tw`), passage(`Ignored${String(i)}`));
         const target = join(dir, 'shared', `${String(i)}.js`);
         fs.writeFileSync(target, '/* module */');
-        if (kind === 'folders' || kind === 'no excludes') {
+        if (kind === 'folders' || kind === 'named folders' || kind === 'no excludes') {
           fs.mkdirSync(join(modules, String(i)));
           fs.writeFileSync(join(modules, String(i), 'index.js'), '/* module */');
+          named.push(join(modules, String(i)));
         } else if (kind === 'links') {
           fs.symlinkSync(target, join(modules, `${String(i)}.js`));
         } else {
           fs.writeFileSync(join(modules, `${String(i)}.js`), '/* module */');
+          named.push(join(modules, `${String(i)}.js`));
         }
       }
       calls.stat.length = 0;
+      calls.realpath.length = 0;
       const { url } = await startServer({
         root: dir,
         server: { watch: null },
@@ -275,13 +279,13 @@ describe('vite plugin dev: the request catch-up reuses its walk of the inputs (#
             format: 'test-format-1',
             compileOptions: {
               ...COMPILE,
-              modules: [modules],
+              modules: kind === 'named files' || kind === 'named folders' ? named : [modules],
               exclude: kind === 'no excludes' ? [] : [join(dir, 'story/excluded/**')],
             },
           }),
         ],
       });
-      work.push(calls.stat.filter((path) => path.startsWith(modules)).length);
+      work.push([...calls.stat, ...calls.realpath].filter((path) => path.startsWith(modules)).length);
       const served = names(await (await fetch(url)).text());
       expect(served).toContain('Start');
       expect(served.includes('Ignored0')).toBe(kind === 'no excludes');
