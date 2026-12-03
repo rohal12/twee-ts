@@ -76,6 +76,8 @@ export interface ResolvedPluginOptions {
   readonly inputs: readonly string[];
   /** Whether `compileOptions.exclude` leaves a file (absolute, forward slashes) out of the story. */
   readonly excluded: (file: string) => boolean;
+  /** A fresh exclusion filter for one synchronous walk, sharing module discovery across all its files. */
+  readonly excludeSnapshot: () => (file: string) => boolean;
   /** Whether the input's authored name is eligible for missing-link recovery in its role. */
   readonly recoverable: (file: string) => boolean;
   /** The compile options of one build, with `inline` sources after the user's. */
@@ -219,6 +221,12 @@ export function resolvePluginOptions(
   const isModuleOrHead = inputMembership(notExcludable);
   const isModule = inputMembership(modules.map(absolute));
   const isSource = inputMembership(sources.map(absolute));
+  const exclusionFilter =
+    (membership: (file: string) => boolean) =>
+    (file: string): boolean =>
+      exclude.length > 0 &&
+      [file, ...spellingsUnderSources(file, sources)].some((spelling) => isExcluded(spelling, exclude)) &&
+      !membership(file);
   return {
     sources: [...sources],
     format,
@@ -227,10 +235,8 @@ export function resolvePluginOptions(
     entry: entry === undefined ? undefined : absolutePathSpelling(entry),
     inputs: [...sources.map(absolute), ...notExcludable],
     // `exclude` never applies to the head file and the modules.
-    excluded: (file) =>
-      exclude.length > 0 &&
-      [file, ...spellingsUnderSources(file, sources)].some((spelling) => isExcluded(spelling, exclude)) &&
-      !isModuleOrHead(file),
+    excluded: exclusionFilter(isModuleOrHead),
+    excludeSnapshot: () => exclusionFilter(inputMembership(notExcludable, 'snapshot')),
     recoverable: (file) =>
       (headFile !== undefined && identify(file).key === identify(headFile).key) ||
       (isModule(file) && isLoadableType(file, 'module')) ||

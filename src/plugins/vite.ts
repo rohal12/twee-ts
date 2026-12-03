@@ -566,7 +566,7 @@ export function tweeTsPlugin(options: TweeTsVitePluginOptions): Plugin {
         if (recovery !== undefined) this.addWatchFile(canonicalPath(recovery.watch.signal));
         const outputs = outputPaths(allOutputs(config), 'snapshot');
         // By real path: the bundler's watcher reports real paths (macOS FSEvents reports nothing else).
-        const plan = watchPlan(resolved.inputs, resolved.excluded, outputs, 'real', resolved.recoverable);
+        const plan = watchPlan(resolved.inputs, resolved.excludeSnapshot(), outputs, 'real', resolved.recoverable);
         for (const target of plan.targets) {
           this.addWatchFile(target);
         }

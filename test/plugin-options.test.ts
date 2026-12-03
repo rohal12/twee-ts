@@ -160,9 +160,9 @@ describe('plugin options: one meaning for both plugins (D11)', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'keeps discovered module links exempt through aliases and real paths (#567)',
-    () => {
+  it.skipIf(process.platform === 'win32').each(['live', 'snapshot'] as const)(
+    'keeps discovered module links exempt through aliases and real paths (%s, #567, #607)',
+    (mode) => {
       const dir = makeProject({ 'story/start.tw': STORY, 'shared/one.js': 'ONE', 'shared/two.js': 'TWO' });
       mkdirSync(join(dir, 'modules/deep'), { recursive: true });
       symlinkSync('../../shared/one.js', join(dir, 'modules/deep/mod.js'));
@@ -170,15 +170,25 @@ describe('plugin options: one meaning for both plugins (D11)', () => {
         sources: [join(dir, 'story')],
         compileOptions: { modules: [join(dir, 'modules')], exclude: [{ base: dir, glob: '**/*.js' }] },
       });
-      expect(resolved.excluded(join(dir, 'modules/deep/mod.js'))).toBe(false);
-      expect(resolved.excluded(join(dir, 'shared/one.js'))).toBe(false);
-      expect(resolved.excluded(join(dir, 'shared/two.js'))).toBe(true);
+      const filter = (): ((path: string) => boolean) =>
+        mode === 'live' ? resolved.excluded : resolved.excludeSnapshot();
+      let excluded = filter();
+      expect(excluded(join(dir, 'modules/deep/mod.js'))).toBe(false);
+      expect(excluded(join(dir, 'shared/one.js'))).toBe(false);
+      expect(excluded(join(dir, 'shared/two.js'))).toBe(true);
       rmSync(join(dir, 'modules/deep/mod.js'));
       symlinkSync('../../shared/two.js', join(dir, 'modules/deep/mod.js'));
-      expect(resolved.excluded(join(dir, 'shared/two.js'))).toBe(false);
-      expect(resolved.excluded(join(dir, 'shared/one.js'))).toBe(true);
+      excluded = filter();
+      expect(excluded(join(dir, 'shared/two.js'))).toBe(false);
+      expect(excluded(join(dir, 'shared/one.js'))).toBe(true);
       writeFileSync(join(dir, 'modules/deep/plain.js'), 'PLAIN');
-      expect(resolved.excluded(join(dir, 'modules/deep/plain.js'))).toBe(false);
+      expect(filter()(join(dir, 'modules/deep/plain.js'))).toBe(false);
+      rmSync(join(dir, 'modules/deep/mod.js'));
+      expect(filter()(join(dir, 'shared/two.js'))).toBe(true);
+      symlinkSync('../../shared/missing.js', join(dir, 'modules/deep/mod.js'));
+      expect(filter()(join(dir, 'shared/missing.js'))).toBe(true);
+      writeFileSync(join(dir, 'shared/missing.js'), 'RESTORED');
+      expect(filter()(join(dir, 'shared/missing.js'))).toBe(false);
     },
   );
 

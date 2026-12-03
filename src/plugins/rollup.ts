@@ -143,7 +143,7 @@ export function tweeTsPlugin(options: TweeTsRollupPluginOptions) {
       if (!this.meta.watchMode) return;
       const outputs = outputPaths(record.outputs(), 'snapshot');
       // In the platform's own form, as Rollup reports its module ids.
-      const plan = watchPlan(resolved.inputs, resolved.excluded, outputs, 'given', resolved.recoverable);
+      const plan = watchPlan(resolved.inputs, resolved.excludeSnapshot(), outputs, 'given', resolved.recoverable);
       const targets = plan.targets.map((target) => identify(target).absolute);
       for (const target of targets) this.addWatchFile(target);
       // Rollup's watcher keeps watching what a path led to when it was registered, so a path that leads elsewhere now

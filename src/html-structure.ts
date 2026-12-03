@@ -1308,7 +1308,7 @@ interface CreatedElement {
   readonly namespace: htmlSpec.NS;
 }
 
-const createdElements = new Map<string, CreatedElement>();
+const createdElements = new Map<string, Map<string, CreatedElement>>();
 
 /**
  * The element SugarCube 2's `htmlTag` parser makes from a start tag `<name>` shown inside an element named `context`:
@@ -1319,8 +1319,14 @@ const createdElements = new Map<string, CreatedElement>();
  * a MathML element.
  */
 function createdElement(context: string, name: string): CreatedElement {
-  const key = `${context} ${name}`;
-  let created = createdElements.get(key);
+  // Keep the strings separate: a composite key copies/hashes a possibly very long parent name for every child,
+  // including cache hits. The parent's own string is reused, so its hash is computed only once (#606).
+  let children = createdElements.get(context);
+  if (children === undefined) {
+    children = new Map();
+    createdElements.set(context, children);
+  }
+  let created = children.get(name);
   if (created === undefined) {
     const contextElement = defaultTreeAdapter.createElement(context, HTML_NS, []);
     let node: HtmlNode = parseFragment(contextElement, `<${name}>`, { scriptingEnabled: true });
@@ -1328,7 +1334,7 @@ function createdElement(context: string, name: string): CreatedElement {
     created = isElement(node)
       ? { name: node.tagName, namespace: node.namespaceURI }
       : { name: context, namespace: HTML_NS };
-    createdElements.set(key, created);
+    children.set(name, created);
   }
   return created;
 }

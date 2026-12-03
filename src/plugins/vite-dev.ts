@@ -534,6 +534,7 @@ export async function setUpDevStory(server: ViteDevServer, dev: DevStoryOptions)
   let inputWalk: InputWalk | undefined;
 
   const walkInputs = (): InputWalk => {
+    const skip = options.excludeSnapshot();
     const named = namedInputs();
     const folders = new Map<string, string | undefined>();
     const links = new Map<string, string | undefined>();
@@ -544,11 +545,12 @@ export async function setUpDevStory(server: ViteDevServer, dev: DevStoryOptions)
       'source',
       (folder) => folders.set(folder, fileState(folder)),
       (link) => {
-        if (isLoadableType(link, 'source') && !excluded(link)) links.set(link, fileState(link));
+        if (isLoadableType(link, 'source') && !skip(link) && !output.isOutput(link, inputs))
+          links.set(link, fileState(link));
       },
     );
     const files = found.files
-      .filter((file) => !excludedGlob(file.path))
+      .filter((file) => !skip(file.path))
       .map((file) => ({ key: file.key, path: identify(file.path).absolute, link: file.link === true }));
     return { outputs, named, folders, links, files };
   };
