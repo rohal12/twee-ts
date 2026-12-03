@@ -40,9 +40,13 @@ export function isExcluded(filename: string, exclude: readonly (string | Exclude
 /**
  * Membership of named module/head inputs, including discovered file links outside their folders. A watcher may
  * report the authored alias or the real target. Reuse discovery while the named roots, listed folders and every
- * discovered link are unchanged, so classifying many excluded sources does not walk the module folders per file.
+ * discovered link are unchanged. A snapshot is for one synchronous classification pass only: it discovers once,
+ * without revalidating every folder/link for every excluded source. Event filters keep using live membership.
  */
-export function inputMembership(inputs: readonly string[]): (filename: string) => boolean {
+export function inputMembership(
+  inputs: readonly string[],
+  mode: 'live' | 'snapshot' = 'live',
+): (filename: string) => boolean {
   const state = (path: string): string => {
     const { key } = identify(path);
     try {
@@ -57,7 +61,7 @@ export function inputMembership(inputs: readonly string[]): (filename: string) =
   return (filename) => {
     if (inputs.length === 0) return false;
     if (inputs.some((root) => isSameOrInside(filename, root) || isSameOrInside(dirname(filename), root))) return true;
-    if (members === undefined || [...observed].some(([path, before]) => state(path) !== before)) {
+    if (members === undefined || (mode === 'live' && [...observed].some(([path, before]) => state(path) !== before))) {
       observed = new Map(inputs.map((path) => [path, state(path)]));
       const found = getFilenames(
         inputs,
@@ -65,10 +69,10 @@ export function inputMembership(inputs: readonly string[]): (filename: string) =
         [],
         'module',
         (folder) => {
-          observed.set(folder, state(folder));
+          if (mode === 'live') observed.set(folder, state(folder));
         },
         (link) => {
-          observed.set(link, state(link));
+          if (mode === 'live') observed.set(link, state(link));
         },
       );
       members = new Set(found.files.map((file) => file.key));

@@ -8,7 +8,7 @@ import { countNormalizationSegments, countTextWords, countTextWordsChecked, stri
 import { splitTweeFields } from '../src/twee-syntax.js';
 import { MAX_HTML_DEPTH, htmlText } from '../src/html-structure.js';
 import { compile, lint } from '../src/index.js';
-import { LINEAR_GROWTH } from './helpers/growth.js';
+import { growth, LINEAR_GROWTH } from './helpers/growth.js';
 import { measureTextWork } from './helpers/text-work.js';
 
 /**
@@ -566,10 +566,56 @@ describe('word counts do linear string work on adversarial text', () => {
   });
 });
 
+describe('element-context cache work stays proportional to markup size (#606)', () => {
+  it.each(['warm', 'cold', 'distinct children'] as const)(
+    'bounds long parent names with many children (%s contexts)',
+    { timeout: 120_000 },
+    (mode) => {
+      let serial = 0;
+      const ratio = growth(
+        (n) => ({ n, name: `x-${'a'.repeat(n)}` }),
+        ({ n, name }) => {
+          const context = mode === 'cold' ? `${name}-${String(serial++)}` : name;
+          const children =
+            mode === 'distinct children'
+              ? Array.from({ length: n }, (_, i) => `<x-${String(i)}/>`).join('')
+              : '<br>'.repeat(n);
+          return countTextWords(`<${context}>${children}word</${context}>`, 'whitespace');
+        },
+        5000,
+      );
+      expect(ratio).toBeLessThan(LINEAR_GROWTH);
+    },
+  );
+
+  it.each([
+    ['long children', `<x-parent><x-${'b'.repeat(5000)}>one two</x-${'b'.repeat(5000)}></x-parent>`, 2],
+    [
+      'distinct children',
+      `<x-parent>${Array.from({ length: 100 }, (_, i) => `<x-${String(i)}>word </x-${String(i)}>`).join('')}</x-parent>`,
+      100,
+    ],
+    ['ignored table parts', '<x-parent><tr>one</tr> two</x-parent>', 2],
+    ['table context', '<table><tr><td>one </td><td>two</td></tr></table>', 2],
+  ])('preserves counts for %s', (_label, text, words) => {
+    expect(countTextWords(text, 'whitespace')).toBe(words);
+  });
+});
+
 describe('whitespace word counts through the public API (#421, #422)', () => {
   const story = (text: string): { filename: string; content: string }[] => [
     { filename: 'story.tw', content: `:: StoryTitle\nCount test\n\n:: Start\n${text}` },
   ];
+
+  it('keeps compile and lint statistics for a long custom-element context with many children (#606)', async () => {
+    const name = `x-${'a'.repeat(4000)}`;
+    const sources = story(`<${name}>${'<br>'.repeat(4000)}one two</${name}>`);
+    const compiled = await compile({ sources, outputMode: 'json', wordCountMethod: 'whitespace' });
+    const linted = await lint({ sources, wordCountMethod: 'whitespace' });
+    expect(compiled.stats.words).toBe(2);
+    expect(linted.stats.words).toBe(2);
+    expect(compiled.diagnostics).toEqual([]);
+  });
 
   it.each([
     ['<<if $score >= 10>>\nWell done!\n<</if>>', 2],

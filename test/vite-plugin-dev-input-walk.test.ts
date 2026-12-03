@@ -16,6 +16,7 @@ import { buildFiles, cleanUp, COMPILE, makeProject, startServer, STORY, textOf }
 
 const calls = vi.hoisted(() => ({
   readdir: [] as string[],
+  stat: [] as string[],
   realpath: [] as string[],
   watch: [] as string[],
   failWatch: undefined as string | undefined,
@@ -38,7 +39,18 @@ vi.mock('node:fs', async (importOriginal) => {
     if (String(args[0]) === calls.failWatch) throw new Error('Watch unavailable');
     return real.watch(...args);
   };
-  return { ...real, default: { ...real, readdirSync, realpathSync, watch }, readdirSync, realpathSync, watch };
+  const statSync = (...args: Parameters<typeof real.statSync>): ReturnType<typeof real.statSync> => {
+    calls.stat.push(String(args[0]));
+    return real.statSync(...args);
+  };
+  return {
+    ...real,
+    default: { ...real, readdirSync, realpathSync, statSync, watch },
+    readdirSync,
+    realpathSync,
+    statSync,
+    watch,
+  };
 });
 
 afterEach(async () => {
@@ -226,6 +238,56 @@ describe('vite plugin dev: the request catch-up reuses its walk of the inputs (#
       expect(options.excluded(join(dir, 'shared/two.js'))).toBe(true);
     },
   );
+
+  it.each(
+    (['folders', 'flat', 'links', 'no excludes'] as const).filter(
+      (kind) => kind !== 'links' || process.platform !== 'win32',
+    ),
+  )('bounds module filesystem work during dev startup with %s (#607)', async (kind) => {
+    const sizes = [10, 40];
+    const work: number[] = [];
+    for (const n of sizes) {
+      const dir = makeProject({ 'story/start.tw': STORY });
+      const modules = join(dir, 'modules');
+      fs.mkdirSync(modules);
+      fs.mkdirSync(join(dir, 'story/excluded'));
+      fs.mkdirSync(join(dir, 'shared'));
+      for (let i = 0; i < n; i++) {
+        fs.writeFileSync(join(dir, 'story/excluded', `${String(i)}.tw`), passage(`Ignored${String(i)}`));
+        const target = join(dir, 'shared', `${String(i)}.js`);
+        fs.writeFileSync(target, '/* module */');
+        if (kind === 'folders' || kind === 'no excludes') {
+          fs.mkdirSync(join(modules, String(i)));
+          fs.writeFileSync(join(modules, String(i), 'index.js'), '/* module */');
+        } else if (kind === 'links') {
+          fs.symlinkSync(target, join(modules, `${String(i)}.js`));
+        } else {
+          fs.writeFileSync(join(modules, `${String(i)}.js`), '/* module */');
+        }
+      }
+      calls.stat.length = 0;
+      const { url } = await startServer({
+        root: dir,
+        server: { watch: null },
+        plugins: [
+          tweeTsPlugin({
+            sources: [join(dir, 'story')],
+            format: 'test-format-1',
+            compileOptions: {
+              ...COMPILE,
+              modules: [modules],
+              exclude: kind === 'no excludes' ? [] : [join(dir, 'story/excluded/**')],
+            },
+          }),
+        ],
+      });
+      work.push(calls.stat.filter((path) => path.startsWith(modules)).length);
+      const served = names(await (await fetch(url)).text());
+      expect(served).toContain('Start');
+      expect(served.includes('Ignored0')).toBe(kind === 'no excludes');
+    }
+    expect(work[1]).toBeLessThan((work[0] ?? 0) * 8);
+  });
 
   it('lists no folder and identifies no file for a request with nothing changed', async () => {
     const dir = project();

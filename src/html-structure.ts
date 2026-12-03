@@ -751,11 +751,7 @@ export function analyzeTemplate(html: string, occurrences: readonly PlaceholderO
   const cdataBefore = cdataLocator(html);
   const quotes = new WeakMap<HtmlElement, Map<string, '"' | "'" | ''>>();
   const quoteOf = (element: HtmlElement, name: string): '"' | "'" | '' => {
-    let cached = quotes.get(element);
-    if (cached === undefined) {
-      cached = new Map();
-      quotes.set(element, cached);
-    }
+    const cached = contextCache(quotes, element);
     let quote = cached.get(name);
     if (quote === undefined) {
       quote = attributeQuote(html, element, name);
@@ -1308,7 +1304,20 @@ interface CreatedElement {
   readonly namespace: htmlSpec.NS;
 }
 
-const createdElements = new Map<string, CreatedElement>();
+const createdElements = new Map<string, Map<string, CreatedElement>>();
+
+/** The per-context name cache, shared by attribute-quote and element-construction lookups. */
+function contextCache<K, V>(
+  cache: { get(key: K): Map<string, V> | undefined; set(key: K, value: Map<string, V>): unknown },
+  key: K,
+): Map<string, V> {
+  let values = cache.get(key);
+  if (values === undefined) {
+    values = new Map();
+    cache.set(key, values);
+  }
+  return values;
+}
 
 /**
  * The element SugarCube 2's `htmlTag` parser makes from a start tag `<name>` shown inside an element named `context`:
@@ -1319,8 +1328,10 @@ const createdElements = new Map<string, CreatedElement>();
  * a MathML element.
  */
 function createdElement(context: string, name: string): CreatedElement {
-  const key = `${context} ${name}`;
-  let created = createdElements.get(key);
+  // Keep the strings separate: a composite key copies/hashes a possibly very long parent name for every child,
+  // including cache hits. The parent's own string is reused, so its hash is computed only once (#606).
+  const children = contextCache(createdElements, context);
+  let created = children.get(name);
   if (created === undefined) {
     const contextElement = defaultTreeAdapter.createElement(context, HTML_NS, []);
     let node: HtmlNode = parseFragment(contextElement, `<${name}>`, { scriptingEnabled: true });
@@ -1328,7 +1339,7 @@ function createdElement(context: string, name: string): CreatedElement {
     created = isElement(node)
       ? { name: node.tagName, namespace: node.namespaceURI }
       : { name: context, namespace: HTML_NS };
-    createdElements.set(key, created);
+    children.set(name, created);
   }
   return created;
 }
