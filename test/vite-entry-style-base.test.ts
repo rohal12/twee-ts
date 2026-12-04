@@ -104,12 +104,15 @@ describe('bounded stylesheet/base validation (#611)', () => {
             ['https://first.invalid/', 'http://second.invalid/', 'file:///'].some((origin) => {
               const page = new URL(path, origin);
               const base = URL.parse(href, page);
-              return (
-                base !== null &&
-                base.protocol !== 'data:' &&
-                base.protocol !== 'javascript:' &&
-                URL.parse(url, base)?.href !== URL.parse(url, page)?.href
-              );
+              if (base === null) return false;
+              switch (base.protocol) {
+                case 'data:':
+                case 'javascript:':
+                  return false;
+                case 'vbscript:':
+                default:
+                  return URL.parse(url, base)?.href !== URL.parse(url, page)?.href;
+              }
             });
           // Encode every character as a CSS escape, including quotes, backslashes and URL whitespace.
           const cssUrl = Array.from(url, (char) => `\\${char.codePointAt(0)?.toString(16)} `).join('');

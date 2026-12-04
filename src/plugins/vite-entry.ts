@@ -274,8 +274,14 @@ export function checkEntryStyleBase(html: string, entry: EntryBundle | undefined
     const base = URL.parse(href, page);
     // HTML ignores only these schemes. Other opaque schemes still supply a base, against which relative
     // assets cannot resolve. An invalid base falls back to the document URL.
-    if (base === null || base.protocol === 'data:' || base.protocol === 'javascript:' || base.href === page.href) {
-      return [];
+    if (base === null || base.href === page.href) return [];
+    switch (base.protocol) {
+      case 'data:':
+      case 'javascript:':
+        return [];
+      case 'vbscript:':
+      default:
+        break;
     }
     return [
       {
