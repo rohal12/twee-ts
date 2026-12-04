@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Apply an aggregate work limit to complex relative stylesheet URL validation with a document base; projects exceeding it receive a diagnostic suggesting full deployment URLs or a simpler base (#611).
 - Limit JavaScript parsing to 128 captures with the same name per regular-expression literal; formats exceeding that limit are rejected with a diagnostic to bound validation work (#571).
 
 ### Fixed
 
+- Prepare Vite entry stylesheet document bases once and validate root-relative and absolute assets without repeatedly parsing base-sized paths, preventing quadratic build and development stalls (#611).
 - Index individually named module roots during exclusion batches, avoiding repeated identity checks for each excluded source (#607).
 - Skip empty output-directory checks and carry resolved directory identities down ordinary source walks, avoiding repeated full-path resolution on deep trees (#609).
 - Bound whitespace word-count cache work for long custom-element contexts with many children (#606).

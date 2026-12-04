@@ -412,6 +412,50 @@ describe('a full deployment base in development (#603)', () => {
 });
 
 describe.each(BRANCHES)('a document base with %s (#595)', (branch) => {
+  it.each(['root-relative', 'absolute'] as const)(
+    'accepts many $0 stylesheet URLs with a long base (#611)',
+    async (kind) => {
+      const href = `/${'a/'.repeat(4_000)}`;
+      const dir = makeProject({
+        ...FILES,
+        'head.html': `<base href="${href}">`,
+        'entry.js': 'import "./style.css";',
+        'style.css': Array.from(
+          { length: 4_000 },
+          (_, i) => `.a${i}{background:url(${kind === 'absolute' ? 'https://cdn.invalid' : ''}/image.png?n=${i})}`,
+        ).join(''),
+        'public/image.png': Buffer.from([1, 2, 3]),
+      });
+      const config: InlineConfig = {
+        root: dir,
+        base: '/',
+        plugins: [
+          tweeTsPlugin({
+            sources: [join(dir, 'story')],
+            entry: join(dir, 'entry.js'),
+            format: 'test-format-1',
+            compileOptions: { ...COMPILE, headFile: join(dir, 'head.html') },
+          }),
+        ],
+      };
+      let output: string;
+      if (branch === 'the dev server') {
+        const { url } = await startServer({ ...config, server: { watch: null } });
+        const response = await fetch(url);
+        output = await response.text();
+      } else {
+        const files = await buildFiles({
+          ...config,
+          build: { ...(branch === 'a build of its own' ? OWN_INPUT(dir) : {}), cssMinify: false },
+        });
+        output = textOf(files.get('index.html'));
+      }
+      expect(output).toContain(`<base href="${href}">`);
+      expect(output).toContain('tw-storydata');
+      expect(output).toContain('/image.png?n=3999');
+    },
+  );
+
   it.each(
     [undefined, '/', '/published/'].flatMap((base) =>
       ['index.html', 'nested/story.html'].map((outputFilename) => ({ base, outputFilename })),

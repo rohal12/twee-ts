@@ -1,8 +1,134 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import fc from 'fast-check';
 import { checkEntryStyleBase } from '../src/plugins/vite-entry.js';
 
 const entry = (style: string) => ({ style, script: '', files: new Set<string>(), assets: new Map<string, string>() });
 const html = (href: string) => `<html><head><base href="${href}"></head><body></body></html>`;
+
+/** Count the strings handed to native URL parsing, independent of machine speed. */
+function validationWork(href: string, style: string): number {
+  const NativeURL = URL;
+  let work = 0;
+  class MeasuredURL extends NativeURL {
+    constructor(input: string | URL, base?: string | URL) {
+      work += String(input).length + (base === undefined ? 0 : String(base).length);
+      super(input, base);
+    }
+
+    static override parse(input: string, base?: string | URL): URL | null {
+      work += input.length + (base === undefined ? 0 : String(base).length);
+      return NativeURL.parse(input, base);
+    }
+  }
+  vi.stubGlobal('URL', MeasuredURL);
+  try {
+    checkEntryStyleBase(html(href), entry(style));
+    return work;
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+describe('bounded stylesheet/base validation (#611)', () => {
+  it.each(['segments', 'single segment'] as const)('bounds aggregate work with a long base: %s', (shape) => {
+    const measure = (baseSize: number, urls: number, absolute = false): number =>
+      validationWork(
+        `/${(shape === 'segments' ? 'a/' : 'a').repeat(baseSize)}`,
+        Array.from(
+          { length: urls },
+          (_, i) => `a{background:url(${absolute ? 'https://cdn.invalid' : ''}/a${i}.png)}`,
+        ).join(''),
+      );
+    const small = measure(100, 100);
+    expect(measure(400, 400)).toBeLessThan(small * 6);
+    expect(measure(400, 100)).toBeLessThan(small * 6);
+    expect(measure(100, 400)).toBeLessThan(small * 6);
+    expect(measure(400, 400, true)).toBeLessThan(128 * 30_000);
+  });
+
+  it('bounds repeated full-path resolution with a diagnostic', () => {
+    expect(() => {
+      checkEntryStyleBase(
+        html(`?${'a/'.repeat(2_000)}`),
+        entry(Array.from({ length: 1_000 }, (_, i) => `a{background:url(a${i}.png)}`).join('')),
+      );
+    }).toThrow(/document base validation exceeds its work limit.*full deployment URLs/);
+  });
+
+  it('matches native resolution across URL forms and base schemes', () => {
+    const reference = fc
+      .tuple(
+        fc.constantFrom(
+          '',
+          '/',
+          '//',
+          '\\',
+          '\\\\',
+          '../',
+          '?',
+          'https:',
+          'http:',
+          'file:',
+          'file:/',
+          'file:///',
+          'custom:',
+        ),
+        fc.array(fc.constantFrom('a', '/', '\\', '.', '..', '%2e', 'C:', ':', '?', '#', '\t', '\n'), { maxLength: 12 }),
+      )
+      .map(([prefix, parts]) => `${prefix}${parts.join('')}`);
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          reference,
+          fc.constantFrom(
+            '',
+            './',
+            '#fragment',
+            '?query',
+            'http://[',
+            '/elsewhere/',
+            'https://host.invalid/path/',
+            'file:///C:/folder/',
+            'custom:/folder/',
+            'custom:opaque',
+            'data:text/plain,hi',
+            'javascript:alert(1)',
+          ),
+        ),
+        reference,
+        (href, url) => {
+          const normalized = url.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, '');
+          const path = `${'d/'.repeat(href.length + url.length + 4)}story.html`;
+          const changes =
+            !normalized.startsWith('#') &&
+            ['https://first.invalid/', 'http://second.invalid/', 'file:///'].some((origin) => {
+              const page = new URL(path, origin);
+              const base = URL.parse(href, page);
+              return (
+                base !== null &&
+                base.protocol !== 'data:' &&
+                base.protocol !== 'javascript:' &&
+                URL.parse(url, base)?.href !== URL.parse(url, page)?.href
+              );
+            });
+          // Encode every character as a CSS escape, including quotes, backslashes and URL whitespace.
+          const cssUrl = Array.from(url, (char) => `\\${char.codePointAt(0)?.toString(16)} `).join('');
+          const check = () => {
+            checkEntryStyleBase(html(href), entry(`a{background:url("${cssUrl}")}`));
+          };
+          let rejected = false;
+          try {
+            check();
+          } catch {
+            rejected = true;
+          }
+          expect(rejected).toBe(changes);
+        },
+      ),
+      { numRuns: 2_000, examples: [['custom:', 'file:/']] },
+    );
+  });
+});
 
 describe('entry stylesheet URL values with a document base (#289)', () => {
   it.each([

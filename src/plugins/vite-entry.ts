@@ -229,16 +229,11 @@ export function entryUrlOptions(
   };
 }
 
-/**
- * Relative inline stylesheet URLs depend on the document base; root-relative URLs also depend on its origin.
- * The deployment location is unknown at build time, so refuse combinations that can send assets elsewhere.
- * Inspect the emitted URLs, since renderBuiltUrl can return relative paths with any Vite base.
- */
-export function checkEntryStyleBase(html: string, entry: EntryBundle | undefined): void {
-  if (entry?.style === undefined || entry.style === '') return;
-  const href = documentBaseHref(html);
-  if (href === undefined) return;
-  const css = entry.style;
+/** URL schemes whose parser treats backslashes as path separators and accepts scheme-relative paths. */
+const SPECIAL_URL_SCHEMES = new Set(['ftp:', 'file:', 'http:', 'https:', 'ws:', 'wss:']);
+
+/** Read emitted CSS URL tokens and normalize their prefixes for classification; native parsing trims the end. */
+function* entryStyleUrls(css: string): Generator<string> {
   const next = createCssTokenizer(css);
   let inUrl = false;
   for (let token = next(); token.type !== 'eof'; token = next()) {
@@ -252,26 +247,75 @@ export function checkEntryStyleBase(html: string, entry: EntryBundle | undefined
     }
     inUrl = token.type === 'function' && token.value === 'url';
     if (value === undefined) continue;
-    const url = decodeCssEscapes(value);
-    if (/^[\u0000-\u0020]*#/.test(url)) continue;
-    // The deployment is unknown. Compare native resolution with and without the base for web and local pages.
-    // The probe path is deeper than both references can climb, so root clamping cannot hide a difference.
-    const depth = href.split(/[/\\]/).length + url.split(/[/\\]/).length + 2;
-    const pagePath = `${'d/'.repeat(depth)}story.html`;
-    const changesUrl = ['https://first.invalid/', 'http://second.invalid/', 'file:///'].some((origin) => {
-      const page = new URL(pagePath, origin);
-      const base = URL.parse(href, page);
-      if (base === null) return false;
-      // This is HTML base interpretation, not URL sanitization. Only these two schemes are ignored by HTML;
-      // vbscript: and other schemes still supply a base, even when a relative asset cannot resolve against it.
-      switch (base.protocol) {
-        case 'data:':
-        case 'javascript:':
-          return false;
-        case 'vbscript:':
-        default:
-          return URL.parse(url, base)?.href !== URL.parse(url, page)?.href;
+    const url = decodeCssEscapes(value)
+      .replace(/[\t\n\r]/g, '')
+      .replace(/^[\u0000-\u0020]+/, '');
+    if (!url.startsWith('#')) yield url;
+  }
+}
+
+/**
+ * Relative inline stylesheet URLs depend on the document base; root-relative URLs also depend on its origin.
+ * The deployment location is unknown at build time, so refuse combinations that can send assets elsewhere.
+ * Inspect the emitted URLs, since renderBuiltUrl can return relative paths with any Vite base.
+ */
+export function checkEntryStyleBase(html: string, entry: EntryBundle | undefined): void {
+  if (entry?.style === undefined || entry.style === '') return;
+  const href = documentBaseHref(html);
+  if (href === undefined) return;
+  const urls = [...entryStyleUrls(entry.style)];
+  if (urls.length === 0) return;
+  // Prepare each deployment once. The longest decoded URL bounds its parent segments, even with CSS escapes.
+  // Keep the probe deeper than both references can climb, so root clamping cannot hide a difference.
+  const depth = href.split(/[/\\]/).length + urls.reduce((max, url) => Math.max(max, url.length), 0) + 2;
+  const pagePath = `${'d/'.repeat(depth)}story.html`;
+  const probes = ['https://first.invalid/', 'http://second.invalid/', 'file:///'].flatMap((origin) => {
+    const page = new URL(pagePath, origin);
+    const base = URL.parse(href, page);
+    // HTML ignores only these schemes. Other opaque schemes still supply a base, against which relative
+    // assets cannot resolve. An invalid base falls back to the document URL.
+    if (base === null || base.protocol === 'data:' || base.protocol === 'javascript:' || base.href === page.href) {
+      return [];
+    }
+    return [
+      {
+        page: page.href,
+        base: base.href,
+        special: SPECIAL_URL_SCHEMES.has(base.protocol),
+        pageRoot: new URL('/', page).href,
+        baseRoot: URL.parse('/', base)?.href,
+      },
+    ];
+  });
+  // Bound aggregate native parsing/serialization, including uncommon scheme-relative and query-only values.
+  // Most assets need only the compact roots below; the remaining paths get a budget proportional to input.
+  let remaining = 128 * (html.length + entry.style.length) + 65_536;
+  for (const url of urls) {
+    const scheme = /^([a-z][a-z0-9+.-]*:)(\/\/)?/i.exec(url);
+    const protocol = scheme?.[1]?.toLowerCase();
+    // Non-special schemes always replace the base. Special URLs with an authority do too, except file URLs,
+    // which can inherit a drive letter. Leave e.g. https:image.png to native resolution against the full path.
+    if (
+      protocol !== undefined &&
+      protocol !== 'file:' &&
+      (!SPECIAL_URL_SCHEMES.has(protocol) || scheme?.[2] !== undefined)
+    ) {
+      continue;
+    }
+    const rooted = url.startsWith('/') || /^file:[/\\]/i.test(url);
+    const changesUrl = probes.some((probe) => {
+      const compact = rooted || (url.startsWith('\\') && probe.special);
+      // A relative reference cannot resolve against an opaque base; an absolute file URL still can.
+      const base = compact ? (probe.baseRoot ?? (protocol === 'file:' ? probe.base : undefined)) : probe.base;
+      const page = compact ? probe.pageRoot : probe.page;
+      remaining -= 2 * url.length + (base?.length ?? 0) + page.length;
+      if (remaining < 0) {
+        throw new Error(
+          'twee-ts: entry stylesheet document base validation exceeds its work limit; ' +
+            'use full deployment URLs for stylesheet assets or simplify the document base.',
+        );
       }
+      return (base === undefined ? undefined : URL.parse(url, base)?.href) !== URL.parse(url, page)?.href;
     });
     if (!changesUrl) continue;
     throw new Error(
