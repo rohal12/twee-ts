@@ -165,6 +165,11 @@ export function isKeyInside(inner: string, outer: string, sep: string): boolean 
   return inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
 }
 
+/** A non-link entry read from a resolved directory on the same volume. */
+export function directoryEntryKey(parent: Pick<PathIdentity, 'key' | 'caseInsensitive'>, name: string): string {
+  return nodePath.join(parent.key, parent.caseInsensitive ? foldCase(name) : name);
+}
+
 /** Whether a relative path stays inside the folder it is relative to. */
 function isInsideRelative(rel: string, path: PathFlavour): boolean {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);

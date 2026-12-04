@@ -7,6 +7,7 @@ import { join, posix, win32 } from 'node:path';
 import {
   clearPathIdentityCache,
   createPathIdentifier,
+  directoryEntryKey,
   flipCase,
   foldCase,
   identify,
@@ -481,6 +482,23 @@ describe('exclude globs', () => {
 });
 
 describe('pure helpers', () => {
+  it.each([false, true])(
+    'derives child keys through directory aliases on a case-insensitive volume: %s',
+    (insensitive) => {
+      const root = nodePath.parse(dir).root;
+      const project = join(root, 'Story');
+      const alias = join(root, 'Alias');
+      const name = 'ChÄpter';
+      const fs = new FakeIdentityFs(nodePath)
+        .mount(root, 1, insensitive)
+        .mkdir(project)
+        .mkdir(join(project, name))
+        .symlink(project, alias);
+      const ids = createPathIdentifier({ fs, cwd: () => root });
+      expect(directoryEntryKey(ids.identify(alias), name)).toBe(ids.identify(join(alias, name)).key);
+    },
+  );
+
   it('folds and flips case per code point', () => {
     expect(foldCase('ÄbC.TW')).toBe('äbc.tw');
     // İ lower-cases to two code points; it is kept as it is.

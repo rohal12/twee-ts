@@ -295,6 +295,17 @@ describe.skipIf(process.platform === 'win32')('getFilenames with build outputs a
       expect(names(getFilenames([story], outputs).filenames)).toEqual([join('story', 'a.tw')]);
     });
 
+    it.each(['direct', 'parent step'] as const)('excludes output directory aliases reached by %s (#609)', (kind) => {
+      const sourceAlias = join(root, 'source-alias');
+      const outputAlias = join(root, 'output-alias');
+      symlinkSync(story, sourceAlias, 'junction');
+      symlinkSync(join(story, 'build', ...(kind === 'parent step' ? ['assets'] : [])), outputAlias, 'junction');
+      const outputs = { files: [], dirs: [kind === 'parent step' ? `${outputAlias}/..` : outputAlias] };
+      const found = getFilenames([sourceAlias], outputs);
+      expect(found.filenames.map((path) => basename(path))).toEqual(['a.tw']);
+      expect(found.diagnostics).toEqual([]);
+    });
+
     it('walks an output folder named as a source, leaving out only the output files', () => {
       const outputs = { files: [join(story, 'build', 'index.html')], dirs: [story] };
       expect(names(getFilenames([story], outputs).filenames)).toEqual([
@@ -310,6 +321,20 @@ describe.skipIf(process.platform === 'win32')('getFilenames with build outputs a
   });
 
   describe('outputPaths', () => {
+    it.each(['missing', 'file', 'directory'] as const)(
+      'keeps canonical checks when an output directory was initially %s (#609)',
+      (kind) => {
+        const owned = join(root, 'future');
+        if (kind === 'file') writeFileSync(owned, 'file');
+        if (kind === 'directory') mkdirSync(owned);
+        const snapshot = outputPaths({ files: [], dirs: [owned] }, 'snapshot');
+        rmSync(owned, { recursive: true, force: true });
+        mkdirSync(owned);
+        expect(snapshot.isDir(owned)).toBe(true);
+        expect(snapshot.isDir(story)).toBe(false);
+      },
+    );
+
     it.skipIf(process.platform === 'win32').each(['file', 'parent'] as const)(
       'refreshes a retargeted %s link in live guards but retains snapshot keys (#268)',
       (kind) => {

@@ -15,7 +15,7 @@ import {
 import type { FSWatcher, Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { isKnownFileType, normalizedFileExt } from './media-types.js';
-import { absolutePathSpelling, identify, isKeyInside, isSameOrInside, matchesExclude } from './path-identity.js';
+import { absolutePathSpelling, directoryEntryKey, identify, isKeyInside, matchesExclude } from './path-identity.js';
 import type { PathIdentity } from './path-identity.js';
 import { failureOfError, inputProblem, problemDiagnostic } from './input-policy.js';
 import type { InputDiscovery, InputFailure, InputRole } from './input-policy.js';
@@ -58,9 +58,22 @@ export function inputMembership(
   };
   let observed = new Map<string, string>();
   let members: ReadonlySet<string> | undefined;
+  const readRoots = (): ReadonlySet<string> => new Set(inputs.map((root) => identify(root).key));
+  const snapshotRoots = mode === 'snapshot' ? readRoots() : undefined;
+  const underRoot = (key: string, roots: ReadonlySet<string>): boolean => {
+    for (let path = key; ; path = dirname(path)) {
+      if (roots.has(path)) return true;
+      if (dirname(path) === path) return false;
+    }
+  };
   return (filename) => {
     if (inputs.length === 0) return false;
-    if (inputs.some((root) => isSameOrInside(filename, root) || isSameOrInside(dirname(filename), root))) return true;
+    const key = identify(filename).key;
+    const roots = snapshotRoots ?? readRoots();
+    // Index the named roots as well as the discovered members. Resolve each query only once, rather than
+    // once per root, and check its ancestors without scanning every module (#607). The authored parent
+    // still counts when a file link points outside a named folder.
+    if (underRoot(key, roots) || underRoot(identify(dirname(filename)).key, roots)) return true;
     if (members === undefined || (mode === 'live' && [...observed].some(([path, before]) => state(path) !== before))) {
       observed = new Map(inputs.map((path) => [path, state(path)]));
       const found = getFilenames(
@@ -77,7 +90,7 @@ export function inputMembership(
       );
       members = new Set(found.files.map((file) => file.key));
     }
-    return members.has(identify(filename).key);
+    return members.has(key);
   };
 }
 
@@ -138,8 +151,8 @@ function inodeOf(path: string): string | undefined {
 export interface OutputPaths {
   /** Whether `path` is a file the build writes (the same file, or a hard link to it). */
   isFile(path: string): boolean;
-  /** Whether `path` is a folder the build owns (see BuildOutputs.dirs). */
-  isDir(path: string): boolean;
+  /** Whether `path` is an owned folder; a synchronous walk may supply the key known from its ancestry. */
+  isDir(path: string, knownKey?: string): boolean;
   /** Whether the folder at `path` is an owned folder or holds an output, at any depth. */
   holds(path: string): boolean;
   /**
@@ -179,7 +192,10 @@ export function outputPaths(outputs: BuildOutputs, mode: 'live' | 'snapshot' = '
   };
   return {
     isFile,
-    isDir: (path) => dirs().has(keyOf(path)),
+    isDir: (path, knownKey) => {
+      if (outputs.dirs.length === 0) return false;
+      return dirs().has(mode === 'snapshot' ? (knownKey ?? keyOf(path)) : keyOf(path));
+    },
     holds(path) {
       const key = keyOf(path);
       const folders = dirs();
@@ -254,6 +270,11 @@ function compareNames(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+/** The identity carried down an ordinary directory walk; crossing volumes needs a fresh case policy. */
+interface DirectoryIdentity extends Pick<PathIdentity, 'key' | 'caseInsensitive'> {
+  readonly device: number;
+}
+
 /**
  * Recursively walk directories, collecting regular file paths.
  *
@@ -302,7 +323,7 @@ export function getFilenames(
     files.push({ path: id.display, key: id.key, discovery, ...(link ? { link } : {}) });
   }
 
-  function walkDir(pathname: string, discovery: InputDiscovery, folder: string): void {
+  function walkDir(pathname: string, discovery: InputDiscovery, folder: string, parent: DirectoryIdentity): void {
     let entries: string[];
     onFolder?.(pathname);
     try {
@@ -311,10 +332,10 @@ export function getFilenames(
       problem(discovery, 'unreadable-folder', pathname, e);
       return;
     }
-    for (const entry of entries) walkEntry(join(pathname, entry), folder);
+    for (const entry of entries) walkEntry(join(pathname, entry), folder, parent);
   }
 
-  function walkEntry(pathname: string, folder: string): void {
+  function walkEntry(pathname: string, folder: string, parent: DirectoryIdentity): void {
     let stat: Stats;
     let link = false;
     try {
@@ -347,7 +368,14 @@ export function getFilenames(
       }
       addFile(id, 'found', link);
     } else if (stat.isDirectory()) {
-      if (!output.isDir(pathname)) walkDir(pathname, 'found', folder);
+      // No directory links are followed inside a walk. Derive ordinary child keys from the resolved
+      // parent, avoiding a fresh full-path realpath at every depth (#609). Mounts may compare case
+      // differently, so crossing a device boundary still resolves the directory itself.
+      const id: DirectoryIdentity =
+        stat.dev === parent.device
+          ? { ...parent, key: directoryEntryKey(parent, basename(pathname)) }
+          : { ...identify(pathname), device: stat.dev };
+      if (!output.isDir(pathname, id.key)) walkDir(pathname, 'found', folder, id);
     } else {
       problem('found', 'not-a-file', pathname, undefined);
     }
@@ -375,8 +403,8 @@ export function getFilenames(
       if (output.isFile(pathname)) outputSources.push(pathname);
       else addFile(identify(pathname), 'named', link);
     } else if (stat.isDirectory()) {
-      const located = identify(pathname).absolute;
-      walkDir(located, 'named', located);
+      const id = identify(pathname);
+      walkDir(id.absolute, 'named', id.absolute, { ...id, device: stat.dev });
     } else {
       problem('named', 'not-a-file', pathname, undefined);
     }

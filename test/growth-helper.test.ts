@@ -23,9 +23,6 @@ function waitFor(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** A type string with a run of `n` spaces before a character that is not one (#496). */
-const spacedType = (n: number): string => `text/javascript${' '.repeat(n)}x`;
-
 describe('growth', () => {
   it('doubles a size whose smaller input runs too fast to time, and measures the ratio', () => {
     const sizes: number[] = [];
@@ -93,15 +90,22 @@ describe('growth', () => {
   });
 
   it('tells quadratic work from linear work', () => {
-    // The trailing-whitespace pattern #496 replaced: it retries every suffix of the run, quadratic in its length.
-    expect(growth(spacedType, (type) => /[\t\n\f\r ]+$/.test(type), 1000)).toBeGreaterThan(LINEAR_GROWTH);
-    // One pass over the same strings: linear.
-    const spaces = (type: string): number => {
-      let count = 0;
-      for (const c of type) if (c === ' ') count++;
-      return count;
-    };
-    expect(growth(spacedType, spaces, 1000)).toBeLessThan(LINEAR_GROWTH);
+    // Known durations isolate the helper from JIT, allocation and large-string effects. The previous regex/string
+    // controls could time out or report superlinear growth for the linear control on Windows CI.
+    expect(
+      growth(
+        (n) => n,
+        (n) => blockFor(n * n),
+        3,
+      ),
+    ).toBeGreaterThan(LINEAR_GROWTH);
+    expect(
+      growth(
+        (n) => n,
+        (n) => blockFor(n),
+        6,
+      ),
+    ).toBeLessThan(LINEAR_GROWTH);
   });
 
   it('gives up, saying so, when no size it tries takes long enough', () => {
