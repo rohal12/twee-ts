@@ -59,6 +59,10 @@ describe('placeholder sites', () => {
     ['<pre>a{{X}}</pre>', { kind: 'text', dropsLeadingNewline: false }],
     ['<template>{{X}}</template>', { kind: 'text', dropsLeadingNewline: false }],
     ['<svg><text>{{X}}</text></svg>', { kind: 'text', dropsLeadingNewline: false }],
+    ['<svg><script>"{{X}}"</script></svg>', { kind: 'svg-code', element: 'script' }],
+    ['<svg><style>"{{X}}"</style></svg>', { kind: 'svg-code', element: 'style' }],
+    ['<svg><script><![CDATA["{{X}}"]]></script></svg>', { kind: 'svg-code', element: 'script' }],
+    ['<svg><style><![CDATA["{{X}}"]]></style></svg>', { kind: 'svg-code', element: 'style' }],
     ['<svg><![CDATA[{{X}}]]></svg>', { kind: 'raw-text', element: 'svg' }],
     ['<svg><![CDATA[a]]>{{X}}</svg>', { kind: 'text', dropsLeadingNewline: false }],
     ['<xmp>{{X}}</xmp>', { kind: 'raw-text', element: 'xmp' }],
@@ -173,6 +177,8 @@ describe('escapeForContext', () => {
     { kind: 'json', js: { kind: 'string', quote: "'", whole: false }, escapable: false },
     { kind: 'style', css: { kind: 'code' } },
     { kind: 'raw-text', element: 'xmp' },
+    { kind: 'svg-code', element: 'script' },
+    { kind: 'svg-code', element: 'style' },
     { kind: 'markup' },
   ] as const)('cannot escape for %j', (context) => {
     // An unquoted attribute value cannot be empty.

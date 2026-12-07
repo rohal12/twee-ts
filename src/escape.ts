@@ -60,6 +60,8 @@ export type InsertionContext =
   | { readonly kind: 'attribute'; readonly quote: '"' | "'" | ''; readonly url: boolean }
   /** An attribute interpreted as another language, requiring escaping beyond its HTML attribute value. */
   | { readonly kind: 'nested-attribute'; readonly name: string }
+  /** SVG code text, requiring language escaping after reference decoding (or CDATA processing). Unsupported. */
+  | { readonly kind: 'svg-code'; readonly element: 'script' | 'style' }
   | { readonly kind: 'comment' }
   /**
    * The text of a JavaScript `script` element (`module` for a module script). `escapable` when the script text
@@ -92,8 +94,8 @@ export type InsertionContext =
  *   escaped so that no `</script` or `</style` can end the element.
  */
 export function escapeForContext(value: string, context: InsertionContext): string | undefined {
-  // Attribute languages need another decoding/escaping layer, which this escaper does not implement.
-  if (context.kind === 'nested-attribute') return undefined;
+  // Nested languages need another decoding/escaping layer, which this escaper does not implement.
+  if (context.kind === 'nested-attribute' || context.kind === 'svg-code') return undefined;
   switch (context.kind) {
     case 'text':
       return htmlEscape(value);

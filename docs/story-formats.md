@@ -4,6 +4,8 @@ A story format provides the HTML template that turns your Twee source into a pla
 
 Template placeholders are escaped for their insertion context. Placeholders inside event handlers (such as `onclick`), `style` attributes or `srcdoc` require another language to be parsed after HTML attribute decoding. These nested attribute contexts are unsupported: twee-ts reports a warning and uses Tweego-compatible replacement, which may change the value or break the page. Format authors should place values in ordinary text or data attributes and read them from their code instead.
 
+Placeholders in SVG `script` and `style` text are also unsupported, including inside CDATA. SVG decodes character references outside CDATA before interpreting JavaScript or CSS, so HTML escaping alone cannot preserve language boundaries. twee-ts warns and uses Tweego-compatible replacement; quotes or backslashes can break the code, and a crafted value can inject statements. Move these values into ordinary text or data attributes and read them from the code instead. HTML `script` and `style` elements, including those inside an SVG `foreignObject`, retain their usual context-specific escaping.
+
 Tagged JavaScript templates (such as `String.raw`) can observe the raw spelling of a value. If inserting a placeholder would require JavaScript escapes that change that raw text, twee-ts warns and uses Tweego-compatible replacement. Use an ordinary string or an untagged template literal for values that need escaping.
 
 Template tags are determined from JavaScript syntax, including function expressions used as tags. If the containing script cannot be parsed, placeholders in template literals warn because their tagged or untagged context cannot be established.
