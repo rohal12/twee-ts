@@ -11,8 +11,8 @@
  * (never text, a comment, an attribute value, template content or CDATA); where no such point exists, nothing is
  * inserted and the caller reports it.
  */
-import { defaultTreeAdapter, parseFragment, Parser, Tokenizer, ErrorCodes, html as htmlSpec } from 'parse5';
-import type { DefaultTreeAdapterMap, DefaultTreeAdapterTypes, ParserOptions, Token } from 'parse5';
+import { defaultTreeAdapter, parseFragment, Parser, Tokenizer, html as htmlSpec } from 'parse5';
+import type { DefaultTreeAdapterMap, DefaultTreeAdapterTypes, ParserOptions } from 'parse5';
 import { cssContexts, javaScriptContexts, jsonContexts } from './code-context.js';
 import type { InContext, SourceRange } from './code-context.js';
 import { attrEscape } from './escape.js';
@@ -30,50 +30,26 @@ type HtmlNode = DefaultTreeAdapterTypes.Node;
 const HTML_NS = htmlSpec.NS.HTML;
 
 /**
- * parse5's attribute-name completion with an index in place of its backwards attribute-array search (#493).
- * The rest follows Tokenizer._leaveAttrName: first value wins, names have already been folded by the tokenizer,
- * and attribute locations are recorded before values are read. Namespace adjustment still belongs to the parser.
+ * Reserve decoded private-use characters before the tree drops duplicate attributes or ignored elements (#581).
+ * parse5 8.1.1 appends decoded references through its pending-run hook, including values in discarded attributes.
+ * Its own attribute-name index now provides the bounded duplicate checks needed for #493.
  */
-class IndexedAttributeTokenizer extends Tokenizer {
-  private attributeToken: Token.Token | null = null;
-  private readonly attributeNames = new Set<string>();
+class TemplateTokenizer extends Tokenizer {
   /** Decoded private-use characters, including values of duplicate attributes the tree discards. */
   readonly referencedPrivateUse = new Set<number>();
 
-  protected override _flushCodePointConsumedAsCharacterReference(cp: number): void {
-    if (cp >= 0xe000 && cp <= 0xf8ff) this.referencedPrivateUse.add(cp);
-    super._flushCodePointConsumedAsCharacterReference(cp);
-  }
-
-  protected override _leaveAttrName(): void {
-    const token = this.currentToken;
-    if (token === null || !('attrs' in token)) return;
-    if (token !== this.attributeToken) {
-      this.attributeToken = token;
-      this.attributeNames.clear();
+  protected override _extendRunWith(text: string, cpOffset: number): void {
+    for (const character of text) {
+      const cp = character.charCodeAt(0);
+      if (cp >= 0xe000 && cp <= 0xf8ff) this.referencedPrivateUse.add(cp);
     }
-    const { name } = this.currentAttr;
-    if (this.attributeNames.has(name)) {
-      this._err(ErrorCodes.duplicateAttribute);
-      return;
-    }
-    this.attributeNames.add(name);
-    token.attrs.push(this.currentAttr);
-    if (token.location !== null && this.currentLocation !== null) {
-      if (token.location.attrs === undefined) {
-        const locations: Record<string, Token.Location> = {};
-        Object.setPrototypeOf(locations, null);
-        token.location.attrs = locations;
-      }
-      token.location.attrs[name] = this.currentLocation;
-      this._leaveAttrValue();
-    }
+    super._extendRunWith(text, cpOffset);
   }
 }
 
-/** Install the indexed tokenizer before either document input or fragment-context initialization is read. */
+/** Install the template tokenizer before either document input or fragment-context initialization is read. */
 class HtmlParser extends Parser<DefaultTreeAdapterMap> {
-  declare tokenizer: IndexedAttributeTokenizer;
+  declare tokenizer: TemplateTokenizer;
 
   constructor(
     options?: ParserOptions<DefaultTreeAdapterMap>,
@@ -83,7 +59,7 @@ class HtmlParser extends Parser<DefaultTreeAdapterMap> {
   ) {
     super(options, document, fragmentContext, scriptHandler);
     const { inForeignNode } = this.tokenizer;
-    this.tokenizer = new IndexedAttributeTokenizer(this.options, this);
+    this.tokenizer = new TemplateTokenizer(this.options, this);
     this.tokenizer.inForeignNode = inForeignNode;
   }
 
