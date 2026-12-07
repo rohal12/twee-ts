@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recover malformed SVG/MathML table cells without crashing passage statistics or story-format template analysis, using parse5 8.1.1's namespace-aware HTML recovery (#613).
 - Prepare Vite entry stylesheet document bases once and validate root-relative and absolute assets without repeatedly parsing base-sized paths, preventing quadratic build and development stalls (#611).
 - Index individually named module roots during exclusion batches, avoiding repeated identity checks for each excluded source (#607).
 - Skip empty output-directory checks and carry resolved directory identities down ordinary source walks, avoiding repeated full-path resolution on deep trees (#609).

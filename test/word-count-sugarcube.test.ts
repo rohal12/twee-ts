@@ -9,6 +9,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fc from 'fast-check';
 import { countTextWords } from '../src/word-count.js';
 import { openSugarCubeOracle } from './helpers/sugarcube-oracle.js';
+import { FOREIGN_TABLE_RECOVERY } from './helpers/foreign-table-recovery.js';
 
 const oracle = await openSugarCubeOracle();
 afterAll(async () => {
@@ -138,6 +139,12 @@ describe.runIf(oracle !== undefined || process.env['CI'] !== undefined)(
       if (oracle === undefined) throw new Error('No SugarCube oracle.');
       return oracle.count(texts);
     };
+
+    it('keeps the visible word after foreign table-cell recovery (#613)', async () => {
+      const texts = FOREIGN_TABLE_RECOVERY.map((prefix) => `<html>${prefix}Hello.</html>`);
+      expect(await counts(texts)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(texts.map((text) => countTextWords(text, 'whitespace'))).toEqual([1, 1, 1, 1, 1, 1]);
+    });
 
     it('count the words SugarCube shows for the cases of #421, #422 and their review', async () => {
       const cases = [
