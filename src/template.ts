@@ -290,7 +290,8 @@ function replacementAt(
   const { value } = occurrence.placeholder;
   if (value.kind === 'markup') {
     const { context, delimiters } = site;
-    const inText = delimiters === 'inside' && context.kind === 'text';
+    // SVG code is parsed as foreign text, where markup can still become live HTML elements outside CDATA.
+    const inText = delimiters === 'inside' && (context.kind === 'text' || context.kind === 'svg-code');
     return inText && locate.isLive(occurrence, value.probe) ? value.html : undefined;
   }
   const after = document.slice(occurrence.end, occurrence.end + 8);

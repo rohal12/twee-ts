@@ -74,6 +74,42 @@ describe('SVG code placeholders report unsupported nested languages (#617)', () 
     expect(result.diagnostics).toEqual([]);
   });
 
+  it.each(['script', 'style'])('preserves the first live story-data insertion in SVG %s text', (element) => {
+    const result = fillFormatTemplate({
+      template: `<svg><${element}>"STORY"</${element}></svg><div id="storeArea">"STORY"</div>`,
+      owner: 'Twine 1 SVG format',
+      placeholders: [
+        {
+          token: '"STORY"',
+          occurrences: 'first',
+          value: { kind: 'markup', html: '<div tiddler="Start">Hello</div>', probe: '<div tiddler=""></div>' },
+        },
+      ],
+    });
+    expect(result.output).toBe(
+      `<svg><${element}><div tiddler="Start">Hello</div></${element}></svg><div id="storeArea">"STORY"</div>`,
+    );
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each(['script', 'style'])('keeps story-data elements out of SVG %s CDATA', (element) => {
+    const result = fillFormatTemplate({
+      template: `<svg><${element}><![CDATA["STORY"]]></${element}></svg><div id="storeArea">"STORY"</div>`,
+      owner: 'Twine 1 SVG format',
+      placeholders: [
+        {
+          token: '"STORY"',
+          occurrences: 'first',
+          value: { kind: 'markup', html: '<div tiddler="Start">Hello</div>', probe: '<div tiddler=""></div>' },
+        },
+      ],
+    });
+    expect(result.output).toBe(
+      `<svg><${element}><![CDATA["STORY"]]></${element}></svg><div id="storeArea"><div tiddler="Start">Hello</div></div>`,
+    );
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it.each([
     '<svg><text>{{X}}</text><title>{{X}}</title><desc>{{X}}</desc></svg>',
     '<svg><foreignObject><script>globalThis.title="{{X}}"</script><style>a{content:"{{X}}"}</style></foreignObject></svg>',
