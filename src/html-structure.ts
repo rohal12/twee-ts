@@ -884,6 +884,10 @@ function textContext(
   if (insidePlaintext(parent)) return { kind: 'raw-text', element: 'plaintext' };
   if (!isElement(parent)) return { kind: 'text', dropsLeadingNewline: false };
   if (parent.namespaceURI !== HTML_NS) {
+    // SVG script/style text is code even outside CDATA: references are decoded before the language reads it.
+    // Neither ordinary HTML escaping nor the HTML raw-text code escapers implement that extra decoding layer.
+    if (parent.namespaceURI === htmlSpec.NS.SVG && (parent.tagName === 'script' || parent.tagName === 'style'))
+      return { kind: 'svg-code', element: parent.tagName };
     return cdataBefore(node, occurrence.start)
       ? { kind: 'raw-text', element: parent.tagName }
       : { kind: 'text', dropsLeadingNewline: false };
@@ -1477,7 +1481,7 @@ interface CodeRange extends SourceRange {
   readonly index: number;
 }
 
-/** Fill in the contexts of placeholders in script and style text, tokenizing each element's text once. */
+/** Fill in HTML script/style contexts once per element; SVG code is explicitly unsupported by textContext(). */
 function resolveCodeContexts(
   html: string,
   occurrences: readonly PlaceholderOccurrence[],
