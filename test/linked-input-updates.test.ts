@@ -131,7 +131,15 @@ describe.skipIf(process.platform === 'win32')('linked input updates (#566, #567)
       expect(await (await fetch(url)).text()).not.toContain('FIRST');
       const send = vi.spyOn(server.ws, 'send');
       symlinkSync(p.middle, p.alias);
+      let made = Date.now();
+      // macOS can drop the folder event of a link made just after the watcher starts, so the link is made again
+      // each second no reload has come. A link that is never noticed still fails.
       await vi.waitFor(() => {
+        if (reloads(send) === 0 && Date.now() - made > 1_000) {
+          rmSync(p.alias);
+          symlinkSync(p.middle, p.alias);
+          made = Date.now();
+        }
         expect(reloads(send)).toBeGreaterThan(0);
       }, SETTLED);
       expect(await (await fetch(url)).text()).toContain('FIRST');
