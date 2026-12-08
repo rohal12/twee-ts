@@ -11,7 +11,7 @@
  * (never text, a comment, an attribute value, template content or CDATA); where no such point exists, nothing is
  * inserted and the caller reports it.
  */
-import { defaultTreeAdapter, parseFragment, Parser, Tokenizer, html as htmlSpec } from 'parse5';
+import { defaultTreeAdapter, parseFragment, Parser, Tokenizer, TokenizerMode, html as htmlSpec } from 'parse5';
 import type { DefaultTreeAdapterMap, DefaultTreeAdapterTypes, ParserOptions } from 'parse5';
 import { cssContexts, javaScriptContexts, jsonContexts } from './code-context.js';
 import type { InContext, SourceRange } from './code-context.js';
@@ -29,14 +29,46 @@ type HtmlNode = DefaultTreeAdapterTypes.Node;
 
 const HTML_NS = htmlSpec.NS.HTML;
 
+/** The source range `[start, end)` of the content of a CDATA section the tokenizer read. */
+interface CdataSection {
+  readonly start: number;
+  readonly end: number;
+}
+
 /**
  * Reserve decoded private-use characters before the tree drops duplicate attributes or ignored elements (#581).
  * parse5 8.1.1 appends decoded references through its pending-run hook, including values in discarded attributes.
  * Its own attribute-name index now provides the bounded duplicate checks needed for #493.
+ *
+ * It also records the CDATA sections it reads. Whether `<![CDATA[` opens one depends on the tree builder's adjusted
+ * current node when the tokenizer reaches it (foreign content, not an HTML element), which the source text and the
+ * finished tree cannot tell: parse5 merges text read before and after it into one node, and foster parenting or an
+ * integration point can put text read in HTML content into a foreign element (#622).
  */
 class TemplateTokenizer extends Tokenizer {
   /** Decoded private-use characters, including values of duplicate attributes the tree discards. */
   readonly referencedPrivateUse = new Set<number>();
+  /** Where the content of each CDATA section read starts, in source order. */
+  private readonly cdataStarts: number[] = [];
+  /** Where the content of each CDATA section read ends; a section still open at the end of the input has none. */
+  private readonly cdataEnds: number[] = [];
+
+  /** The CDATA sections read, in source order; one still open at the end of the input ends there. */
+  get cdataSections(): readonly CdataSection[] {
+    return this.cdataStarts.map((start, i) => ({ start, end: this.cdataEnds[i] ?? Number.POSITIVE_INFINITY }));
+  }
+
+  protected override _stateMarkupDeclarationOpen(cp: number): void {
+    super._stateMarkupDeclarationOpen(cp);
+    // The current code point is the last of `<![CDATA[`.
+    if (this.state === TokenizerMode.CDATA_SECTION) this.cdataStarts.push(this.preprocessor.offset + 1);
+  }
+
+  protected override _stateCdataSectionEnd(cp: number): void {
+    super._stateCdataSectionEnd(cp);
+    // The current code point is the `>` of `]]>`.
+    if (this.state === TokenizerMode.DATA) this.cdataEnds.push(this.preprocessor.offset - 2);
+  }
 
   protected override _extendRunWith(text: string, cpOffset: number): void {
     for (const character of text) {
@@ -721,10 +753,11 @@ export function analyzeTemplate(html: string, occurrences: readonly PlaceholderO
   }
   parts.push(html.slice(cursor));
   const marked = parts.join('');
-  const doc = parseHtml(marked);
+  const parser = readHtml(marked, true);
+  const doc = parser.document;
   const found = findMarkers(doc, markers);
   const dropped: PlaceholderSite = { context: { kind: 'markup' }, delimiters: 'split' };
-  const cdataBefore = cdataLocator(html);
+  const cdataBefore = inCdataSection(parser.tokenizer.cdataSections);
   const quotes = new WeakMap<HtmlElement, Map<string, '"' | "'" | ''>>();
   const quoteOf = (element: HtmlElement, name: string): '"' | "'" | '' => {
     const cached = contextCache(quotes, element);
@@ -761,7 +794,7 @@ function makeMarkers(html: string, occurrences: readonly PlaceholderOccurrence[]
 
 /** Where a marker was found in the tree. */
 type MarkerPlace =
-  | { readonly kind: 'text'; readonly parent: ParentNode; readonly inTemplate: boolean; readonly node: ChildNode }
+  | { readonly kind: 'text'; readonly parent: ParentNode; readonly inTemplate: boolean }
   | { readonly kind: 'comment'; readonly data: string }
   | {
       readonly kind: 'attribute';
@@ -799,7 +832,7 @@ function findMarkers(doc: HtmlDocument, markers: readonly string[]): Map<number,
       }
     } else if ('value' in node) {
       const parent = node.parentNode;
-      if (parent !== null) scan(node.value, { kind: 'text', parent, inTemplate, node });
+      if (parent !== null) scan(node.value, { kind: 'text', parent, inTemplate });
     } else if ('data' in node) {
       scan(node.data, { kind: 'comment', data: node.data });
     } else {
@@ -837,7 +870,7 @@ function siteOf(
   occurrence: PlaceholderOccurrence,
   marker: string,
   quoteOf: (element: HtmlElement, name: string) => '"' | "'" | '',
-  cdataBefore: (node: ChildNode, offset: number) => boolean,
+  cdataBefore: (offset: number) => boolean,
 ): PlaceholderSite {
   const delimited =
     html.slice(occurrence.start, occurrence.innerStart) + marker + html.slice(occurrence.innerEnd, occurrence.end);
@@ -876,9 +909,9 @@ function attributeQuote(html: string, element: HtmlElement, rawName: string): '"
 function textContext(
   place: Extract<MarkerPlace, { kind: 'text' }>,
   occurrence: PlaceholderOccurrence,
-  cdataBefore: (node: ChildNode, offset: number) => boolean,
+  cdataBefore: (offset: number) => boolean,
 ): InsertionContext {
-  const { parent, node } = place;
+  const { parent } = place;
   // After a plaintext start tag the tokenizer reads the rest of the document as text, also where the tree builder
   // puts it into formatting elements it reopens inside the plaintext element.
   if (insidePlaintext(parent)) return { kind: 'raw-text', element: 'plaintext' };
@@ -888,7 +921,7 @@ function textContext(
     // Neither ordinary HTML escaping nor the HTML raw-text code escapers implement that extra decoding layer.
     if (parent.namespaceURI === htmlSpec.NS.SVG && (parent.tagName === 'script' || parent.tagName === 'style'))
       return { kind: 'svg-code', element: parent.tagName };
-    return cdataBefore(node, occurrence.start)
+    return cdataBefore(occurrence.start)
       ? { kind: 'raw-text', element: parent.tagName }
       : { kind: 'text', dropsLeadingNewline: false };
   }
@@ -914,21 +947,15 @@ function insidePlaintext(node: ParentNode): boolean {
 const LEADING_NEWLINE_ELEMENTS: ReadonlySet<string> = new Set(['pre', 'listing', 'textarea']);
 
 /**
- * Locate CDATA in each foreign text node, advancing only across text since its previous placeholder. parse5 can
- * merge ordinary text and CDATA into one node, so its source must distinguish them. Occurrences are in source order
- * and start with placeholder delimiters, so no CDATA delimiter straddles the chunks.
+ * Whether an offset lies in one of `sections` (in source order, not overlapping), as the tokenizer read them. Offsets
+ * are asked in source order (that of the occurrences), so the search resumes where the previous one ended.
  */
-function cdataLocator(html: string): (node: ChildNode, offset: number) => boolean {
-  const states = new WeakMap<ChildNode, { readonly cursor: number; readonly open: boolean }>();
-  return (node, offset) => {
-    const previous = states.get(node);
-    const start = previous?.cursor ?? node.sourceCodeLocation?.startOffset ?? offset;
-    const source = html.slice(start, offset);
-    const opening = source.lastIndexOf('<![CDATA[');
-    const open =
-      opening === -1 ? previous?.open === true && !source.includes(']]>') : !source.includes(']]>', opening + 9);
-    states.set(node, { cursor: offset, open });
-    return open;
+function inCdataSection(sections: readonly CdataSection[]): (offset: number) => boolean {
+  const iterator = sections.values();
+  let current = iterator.next();
+  return (offset) => {
+    while (current.done !== true && current.value.end <= offset) current = iterator.next();
+    return current.done !== true && current.value.start <= offset;
   };
 }
 

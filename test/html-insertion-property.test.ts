@@ -105,6 +105,26 @@ describe('P1/P2: a closing head tag the parser ignores', () => {
   });
 });
 
+describe('P1/P2: text foster-parented into foreign content across CDATA syntax', () => {
+  // `<![CDATA[` read in a table is a bogus comment (or a comment or attribute holds it); the text after it is
+  // foster-parented into the SVG title or MathML mi, a live place after one that is not (found by the random
+  // templates with seed 726617221, #622).
+  it.each([
+    '<math>{{STORY_DATA}}<html><head><title>{{STORY_NAME}}</title><svg><title></head><body><table>a<![CDATA[' +
+      '<div id="storeArea" data-size="STORY_SIZE" hidden>"STORY"</div>{{STORY_DATA}}' +
+      '<script>var n = "{{STORY_NAME}}";</script></body></html>',
+    '<html><head><title>{{STORY_NAME}}</title></head><body><math>{{STORY_DATA}}</math>' +
+      '<svg><title><table>a<!--<![CDATA[-->{{STORY_DATA}}' +
+      '<div id="storeArea" data-size="STORY_SIZE" hidden>"STORY"</div>' +
+      '<script>var n = "{{STORY_NAME}}";</script></body></html>',
+    '<html><head><title>{{STORY_NAME}}</title></head><body><math>{{STORY_DATA}}<mi><table>a<col title="<![CDATA[">' +
+      '{{STORY_DATA}}<div id="storeArea" data-size="STORY_SIZE" hidden>"STORY"</div>' +
+      '<script>var n = "{{STORY_NAME}}";</script></body></html>',
+  ])('inserts story data at the first live place of %s', (t) => {
+    expect(failures('random', t)).toEqual([]);
+  });
+});
+
 describe('P1/P2: insertions into random templates', { timeout: 120_000 }, () => {
   it('place every insertion where it belongs and leave the rest of the document as it was', () => {
     fc.assert(
