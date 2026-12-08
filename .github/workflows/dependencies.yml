@@ -96,10 +96,18 @@ jobs:
         run: |
           # The base commit's goes first, so that the head commit's is the latest for this ref. It carries the pull
           # request's ref, not the base branch's, so it leaves the dependency graph of the default branch alone.
+          # The snapshots endpoint sometimes answers 502, so each upload gets four tries.
+          submit() {
+            for attempt in 1 2 3 4; do
+              gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input "$1" && return 0
+              [ "$attempt" -lt 4 ] && sleep $((attempt * 15))
+            done
+            return 1
+          }
           if [ -f "$RUNNER_TEMP/snapshot/base.json" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input "$RUNNER_TEMP/snapshot/base.json"
+            submit "$RUNNER_TEMP/snapshot/base.json"
           fi
-          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input "$RUNNER_TEMP/snapshot/head.json"
+          submit "$RUNNER_TEMP/snapshot/head.json"
 
   dependency-review:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
