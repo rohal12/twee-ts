@@ -20,8 +20,7 @@ updates:
       # Released together, and their versions must match: one pull request, majors included.
       vitest:
         patterns: ['vitest', '@vitest/coverage-*']
-      # Released together; patches/ holds a patch for one exact version of the vitest runner, so a bump of this
-      # group also updates the patch (pnpm-workspace.yaml, patchedDependencies).
+      # Released together, and @stryker-mutator/core pins the vitest runner's version: one pull request.
       stryker:
         patterns: ['@stryker-mutator/*']
       # Dependabot prefers a group with update-types over one with only patterns, so the packages of the groups
