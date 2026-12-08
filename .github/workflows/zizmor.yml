@@ -5,6 +5,8 @@ name: zizmor
 on:
   push:
     branches: [main]
+  # Dependabot auto-merge dispatches this for its merges (GITHUB_TOKEN merges start no push runs).
+  workflow_dispatch:
   pull_request:
     branches: [main]
 

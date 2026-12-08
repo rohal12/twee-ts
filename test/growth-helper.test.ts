@@ -89,21 +89,26 @@ describe('growth', () => {
     expect(ratio).toBeLessThan(LINEAR_GROWTH);
   });
 
-  it('tells quadratic work from linear work', () => {
-    // Known durations isolate the helper from JIT, allocation and large-string effects. The previous regex/string
-    // controls could time out or report superlinear growth for the linear control on Windows CI.
+  // Known durations isolate the helper from JIT, allocation and large-string effects. blockFor() stops at the first
+  // clock reading past its end, so a run that loses its core near the end overshoots by up to a scheduler slice
+  // (Windows: about 15 ms, more on a loaded runner). At 3 ms and 6 ms that overshoot alone moved the ratios across
+  // LINEAR_GROWTH both ways in CI (7.8 for quadratic work, 8.6 to 11.6 for linear work, and 5 s timeouts). At these
+  // durations a slice is a small part of every timing, and the work stays under a second per run.
+  it('tells quadratic work from linear work', { timeout: 30_000 }, () => {
+    // 25 ms and 400 ms: the smaller timing would need 25 ms of overshoot in every round to fall under LINEAR_GROWTH.
     expect(
       growth(
         (n) => n,
         (n) => blockFor(n * n),
-        3,
+        5,
       ),
     ).toBeGreaterThan(LINEAR_GROWTH);
+    // 40 ms and 160 ms: the larger timing would need 160 ms of overshoot in every round to reach LINEAR_GROWTH.
     expect(
       growth(
         (n) => n,
         (n) => blockFor(n),
-        6,
+        40,
       ),
     ).toBeLessThan(LINEAR_GROWTH);
   });
