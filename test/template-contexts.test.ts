@@ -126,6 +126,42 @@ describe('placeholder sites', () => {
     expect(sites(template).map((site) => site.context)).toEqual([text, raw, raw, text, raw, raw, text, text]);
   });
 
+  // Whether `<![CDATA[` opens a CDATA section depends on the node the tree builder has open when the tokenizer reaches
+  // it, not on where the text around it ends up: in a table, text is foster-parented into the foreign element around
+  // the table (here an SVG `title`, an HTML integration point, or a MathML `mi`, a text integration point), and
+  // parse5 merges it into one node with text read before the `<![CDATA[`, which was a bogus comment, a comment or an
+  // attribute value, each put into the table (#622).
+  it.each([
+    ['<svg><title><table>a<![CDATA[b>{{X}}</table></title></svg>', 'a bogus comment'],
+    ['<svg><title><table>a<!--<![CDATA[-->{{X}}</table></title></svg>', 'a comment'],
+    ['<svg><title><table>a<col title="<![CDATA[">{{X}}</table></title></svg>', 'an attribute value'],
+    ['<math><mi><table>a<![CDATA[b>{{X}}</table></mi></math>', 'a bogus comment in MathML'],
+    ['<math><mi><table>a<!--<![CDATA[-->{{X}}</table></mi></math>', 'a comment in MathML'],
+  ])('reads foster-parented text after %s as text (%s)', (template) => {
+    expect(sites(template).map((site) => site.context)).toEqual([{ kind: 'text', dropsLeadingNewline: false }]);
+  });
+
+  it('locates CDATA sections by source offsets across carriage returns (#622)', () => {
+    const template = '<svg>\r\n<![CDATA[\r\n\r{{X}}\r\n]]>\r\n{{X}}</svg>';
+    expect(sites(template).map((site) => site.context)).toEqual([
+      { kind: 'raw-text', element: 'svg' },
+      { kind: 'text', dropsLeadingNewline: false },
+    ]);
+  });
+
+  it('tells CDATA sections from CDATA syntax read in a table (#622)', () => {
+    // A CDATA section (holding brackets that do not end it) in the svg element, then foster-parented text with
+    // `<![CDATA[` read as a bogus comment, then an unclosed CDATA section once the table is closed.
+    const template = '<svg><![CDATA[a]]]b{{X}}]]>{{X}}<title><table>a<![CDATA[b>{{X}}</table>c<![CDATA[{{X}}';
+    const text = { kind: 'text', dropsLeadingNewline: false };
+    expect(sites(template).map((site) => site.context)).toEqual([
+      { kind: 'raw-text', element: 'svg' },
+      text,
+      text,
+      { kind: 'comment' },
+    ]);
+  });
+
   it('tells how the delimiters of a quoted placeholder are read', () => {
     expect(sites('<script>a = "X";</script>')[0]?.delimiters).toBe('string');
     expect(sites('<div data-size="X">')[0]?.delimiters).toBe('attribute');

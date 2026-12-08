@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tell CDATA sections in story format templates from the tokenizer's own reading instead of searching the source for `<![CDATA[`, so a placeholder in text foster-parented from a table into an SVG or MathML integration point after `<![CDATA[` read as a bogus comment, a comment or an attribute value is treated as text: story data goes in at the first place the browser reads as elements, and no wrong error is reported (#622).
 - Diagnose unsupported placeholders in SVG script/style text, including CDATA and Twine 1 quoted placeholders, instead of silently applying ordinary HTML escaping to embedded code (#617).
 - Recover malformed SVG/MathML table cells without crashing passage statistics or story-format template analysis, using parse5 8.1.1's namespace-aware HTML recovery (#613).
 - Prepare Vite entry stylesheet document bases once and validate root-relative and absolute assets without repeatedly parsing base-sized paths, preventing quadratic build and development stalls (#611).
