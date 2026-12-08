@@ -16,15 +16,18 @@ jobs:
     # The pull request's author, not whoever pushed last: only Dependabot's own pull requests
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: write # merge the pull request
       pull-requests: write # turn on auto-merge
+      actions: write # dispatch main's workflows after the merge
     steps:
       - id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
       # update-type is the largest update in the pull request
       - name: Turn on auto-merge
+        id: enable
         if: >-
           steps.metadata.outputs.dependency-group != '' &&
           (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
@@ -34,3 +37,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --auto --squash "$PR_URL"
+
+      # A merge made with GITHUB_TOKEN starts no push workflows, so main's CI, release and dependency snapshot would
+      # not run for it (2026-12-08: no runs at all for #620's merge). workflow_dispatch is the one event that token
+      # may start, so wait for the merge and dispatch them, unless push runs did start.
+      - name: Run main's push workflows for the merge
+        if: steps.enable.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          state=OPEN
+          for _ in $(seq 1 150); do
+            state=$(gh pr view "$PR_URL" --json state --jq .state)
+            [ "$state" != OPEN ] && break
+            sleep 20
+          done
+          if [ "$state" != MERGED ]; then
+            echo "Not merged ($state): nothing to run."
+            exit 0
+          fi
+          sha=$(gh pr view "$PR_URL" --json mergeCommit --jq .mergeCommit.oid)
+          sleep 30
+          if [ -n "$(gh run list --commit "$sha" --event push --json databaseId --jq '.[].databaseId')" ]; then
+            echo "Push workflows started for $sha."
+            exit 0
+          fi
+          for workflow in ci.yml duplication.yml codeql.yml zizmor.yml dependencies.yml release.yml; do
+            gh workflow run "$workflow" --ref main
+          done
+          echo "Dispatched main's workflows for $sha."
